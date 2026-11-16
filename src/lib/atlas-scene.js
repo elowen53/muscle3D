@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MUSCLES as muscleData, ACTIONS } from '../data/anatomy.js';
 import { getCycleFrame, seekTime } from './atlas-store.js';
+import { createMuscleSurface, smoothMuscleSeam } from './muscle-surface.js';
 
 /** Owns Three.js resources only; all application UI is rendered by React. */
 export function createAtlasScene(stage, store, { onHover = () => {}, onReady = () => {} } = {}) {
@@ -33,19 +34,8 @@ const ring=new THREE.Mesh(new THREE.RingGeometry(.75,.757,96),
   new THREE.MeshBasicMaterial({color:0x4a5562,transparent:true,opacity:.6}));
 ring.rotation.x=-Math.PI/2;scene.add(ring);
 
-/* ---------- 肌纤维纹理：条纹沿椭球长轴（两极）方向 ---------- */
-function fiberTexture(){
-  const c=document.createElement('canvas');c.width=512;c.height=16;
-  const g=c.getContext('2d');
-  for(let x=0;x<512;x++){
-    let v=208+Math.random()*47; if(Math.random()<.14) v-=50;
-    v|=0; g.fillStyle=`rgb(${v},${v},${v})`; g.fillRect(x,0,1,16);
-  }
-  const t=new THREE.CanvasTexture(c);
-  t.wrapS=t.wrapT=THREE.RepeatWrapping;
-  return t;
-}
-const fib=fiberTexture(); const fibMap=fib.clone(); fibMap.colorSpace=THREE.SRGBColorSpace; fibMap.needsUpdate=true;
+/* ---------- 肌束 / 细纤维 / 微表面共用贴图，沿起止点方向随模型变形 ---------- */
+const muscleSurface=createMuscleSurface(renderer.capabilities.getMaxAnisotropy());
 
 /* ---------- 骨架（骨段层级） ---------- */
 const body=new THREE.Group();scene.add(body);
@@ -165,7 +155,7 @@ function wAt(st,v,y){
 
 /* 片状 / 扇形肌：起点边 O → 止点边 I（可选中间边 M 让纤维呈弧形），沿表面铺开并带厚度 */
 function buildSheet(d){
-  const nu=d.nu||10,nv=d.nv||12,ax=d.ax||[0,0],t0=d.t0??.08,t1=d.t1??.08,G=[],R={b:[],o:[],tend:[],v:[],uv:[],idx:[]};
+  const nu=Math.ceil((d.nu||10)*1.5),nv=Math.ceil((d.nv||12)*1.5),ax=d.ax||[0,0],t0=d.t0??.08,t1=d.t1??.08,G=[],R={b:[],o:[],tend:[],v:[],uv:[],idx:[]};
   for(let i=0;i<=nu;i++){const u=i/nu,O=crv(d.O,u),I=crv(d.I,u),M=d.M&&crv(d.M,u);
     for(let j=0;j<=nv;j++){const v=j/nv,p=[0,0,0];
       for(let k=0;k<3;k++)p[k]=M?2*(v-.5)*(v-1)*O[k]-4*v*(v-1)*M[k]+2*v*(v-.5)*I[k]:O[k]+(I[k]-O[k])*v;
@@ -177,7 +167,7 @@ function buildSheet(d){
     const ref=nrm([p[0]-ax[0],0,p[2]-ax[1]]);
     let n=crs([a[0]-b[0],a[1]-b[1],a[2]-b[2]],[c[0]-e[0],c[1]-e[1],c[2]-e[2]]);
     if(Math.hypot(n[0],n[1],n[2])<1e-7)n=ref;else{n=nrm(n);if(dot(n,ref)<0)n=[-n[0],-n[1],-n[2]];}
-    let tend=clamp(Math.max(1-v/t0,1-(1-v)/t1)),hm=1;
+    let tend=sm(Math.max(1-v/t0,1-(1-v)/t1)),hm=1;
     if(d.mod){const q=d.mod(u,v);hm=q.h;tend=Math.max(tend,q.t);}
     /* eu：两侧边缘保留的厚度比例（与相邻肌束相接的一侧不收薄到 0，避免出现缝隙） */
     const ea=d.eu?Math.asin(d.eu[0]*d.eu[0])/Math.PI:0,eb=d.eu?Math.asin(d.eu[1]*d.eu[1])/Math.PI:0;
@@ -191,7 +181,7 @@ function buildSheet(d){
 }
 /* 梭形肌：沿路径 P 的管状肌腹，两端收细为肌腱 */
 function buildTube(d){
-  const nv=d.nv||16,na=10,ax=d.ax||[0,0],t0=d.t0??.1,t1=d.t1??.1,tau=d.tau??.24,g=d.g||1,R={b:[],o:[],tend:[],v:[],uv:[],idx:[]};
+  const nv=d.bone?(d.nv||16):Math.ceil((d.nv||16)*1.5),na=d.bone?10:24,ax=d.ax||[0,0],t0=d.t0??.1,t1=d.t1??.1,tau=d.tau??.24,g=d.g||1,R={b:[],o:[],tend:[],v:[],uv:[],idx:[],seam:na};
   for(let j=0;j<=nv;j++){
     const v=j/nv,c=crv(d.P,v),c1=crv(d.P,Math.min(1,v+.01)),c0=crv(d.P,Math.max(0,v-.01));
     const T=nrm([c1[0]-c0[0],c1[1]-c0[1],c1[2]-c0[2]]);
@@ -200,7 +190,7 @@ function buildTube(d){
     const vv=clamp((v-t0)/(1-t0-t1)),bell=Math.pow(Math.sin(Math.PI*Math.pow(vv,g)),.8)||0;
     const s=(tau+(1-tau)*bell)*Math.min(1,.35+v/.04,.35+(1-v)/.04),tend=d.bone?0:1-sm(bell*2.4);
     for(let a=0;a<=na;a++){const al=2*Math.PI*a/na,ca=Math.cos(al),sa=Math.sin(al),dd=(sa>=0?d.d:d.d*.55)*s*sa,ww=d.w*s*ca;
-      R.b.push(...c);R.o.push(B[0]*ww+Nn[0]*dd,B[1]*ww+Nn[1]*dd,B[2]*ww+Nn[2]*dd);R.tend.push(tend);R.v.push(v);R.uv.push(a/na*.25,v);}
+      R.b.push(...c);R.o.push(B[0]*ww+Nn[0]*dd,B[1]*ww+Nn[1]*dd,B[2]*ww+Nn[2]*dd);R.tend.push(tend);R.v.push(v);R.uv.push(d.bone?a/na*.25:a/na,v);}
   }
   for(let j=0;j<nv;j++)for(let a=0;a<na;a++){const p=j*(na+1)+a,q=p+na+1;R.idx.push(p,q,p+1,p+1,q,q+1);}
   R.e0=d.P[0];R.e1=d.P[d.P.length-1];return R;
@@ -227,7 +217,15 @@ function inst(R,d,s,mat,m){
   const geo=new THREE.BufferGeometry();
   geo.setAttribute('position',new THREE.BufferAttribute(P.pos,3));
   geo.setAttribute('uv',new THREE.BufferAttribute(new Float32Array(R.uv),2));
-  if(m){P.col=new Float32Array(3*n);geo.setAttribute('color',new THREE.BufferAttribute(P.col,3));}
+  if(m){
+    P.col=new Float32Array(3*n);P.shade=new Float32Array(n);P.seam=R.seam;
+    for(let i=0;i<n;i++){
+      const u=R.uv[2*i],v=R.v[i];
+      const belly=Math.sin(Math.PI*v);
+      P.shade[i]=.91+.09*belly+.025*Math.sin(u*Math.PI*6)*Math.sin(v*Math.PI*4);
+    }
+    geo.setAttribute('color',new THREE.BufferAttribute(P.col,3));
+  }
   const idx=R.idx.slice();if(s<0)for(let i=0;i<idx.length;i+=3){const t=idx[i+1];idx[i+1]=idx[i+2];idx[i+2]=t;}
   geo.setIndex(idx);geo.boundingSphere=new THREE.Sphere(new THREE.Vector3(0,1,0),4);
   const mesh=new THREE.Mesh(geo,mat);mesh.frustumCulled=false;mesh.castShadow=true;mesh.receiveShadow=true;
@@ -297,6 +295,7 @@ function skinAll(){
     const b=P.b,o=P.o,pos=P.pos,prs=P.pairs,pi=P.pr,w=P.w;
     for(let i=0,j=0;i<P.n;i++,j+=3){const pr=prs[pi[i]],c=pr.c;xf(pr,w[i],b[j]-c.x+k*o[j],b[j+1]-c.y+k*o[j+1],b[j+2]-c.z+k*o[j+2],pos,j);}
     P.geo.attributes.position.needsUpdate=true;P.geo.computeVertexNormals();
+    if(P.seam)smoothMuscleSeam(P.geo,P.seam);
   }
 }
 
@@ -373,9 +372,14 @@ const SHAPES={
  tib:[tu([[.118,.46,.022],[.122,.38,.034],[.115,.28,.034],[.1,.17,.03],[.078,.07,.04]],.022,.02,{...LEG,t1:.45,stops:[[0,'knee'],[.85,'knee'],[1,'ankle']]})],
  peroneus:[tu([[.142,.46,-.005],[.148,.38,-.008],[.142,.26,-.012],[.128,.14,-.018],[.122,.07,-.02]],.018,.016,{...LEG,t1:.45,stops:[[0,'knee'],[.9,'knee'],[1,'ankle']]})],
 };
-const C_NORMAL=[0xb23c36,0xa83631,0xba443b],C_TEND=0xe9dfcf;
+const C_NORMAL=[0xb94b43,0xae423c,0xc15349],C_TEND=0xe9dfcf;
 MUSCLES.forEach((m,idx)=>{
-  m.mat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.46,metalness:.04,map:fibMap,bumpMap:fib,bumpScale:.0025,side:THREE.DoubleSide});
+  m.mat=new THREE.MeshPhysicalMaterial({
+    vertexColors:true,...muscleSurface,normalScale:new THREE.Vector2(.48,.32),
+    roughness:.62,metalness:0,ior:1.38,
+    anisotropy:.3,anisotropyRotation:Math.PI/2,
+    clearcoat:.12,clearcoatRoughness:.48,side:THREE.DoubleSide,
+  });
   m.base=C_NORMAL[idx%3];m.meshes=[];m.parts=[];
   (SHAPES[m.id]||[]).forEach(d=>makePart(d,m.mat,m));
   if(!m.parts.length)console.warn('no shape',m.id);
@@ -384,7 +388,12 @@ const _c1=new THREE.Color(),_c2=new THREE.Color();
 function setCol(m,hex,tendHex){
   _c1.setHex(hex);_c2.setHex(tendHex);
   for(const P of m.parts){const c=P.col,t=P.tend;
-    for(let i=0,j=0;i<P.n;i++,j+=3){const k=t[i]*.92;c[j]=_c1.r+(_c2.r-_c1.r)*k;c[j+1]=_c1.g+(_c2.g-_c1.g)*k;c[j+2]=_c1.b+(_c2.b-_c1.b)*k;}
+    for(let i=0,j=0;i<P.n;i++,j+=3){
+      const k=sm(t[i])*.96,shade=P.shade[i]*(1-k)+k;
+      c[j]=(_c1.r+(_c2.r-_c1.r)*k)*shade;
+      c[j+1]=(_c1.g+(_c2.g-_c1.g)*k)*shade;
+      c[j+2]=(_c1.b+(_c2.b-_c1.b)*k)*shade;
+    }
     P.geo.attributes.color.needsUpdate=true;}
 }
 
@@ -560,7 +569,7 @@ return ()=>{
   disposed=true;cancelAnimationFrame(animationId);unsubscribe();observer.disconnect();events.abort();
   const geometries=new Set([sphereGeo]);
   const materials=new Set([baseMat,boneMat]);
-  const textures=new Set([fib,fibMap]);
+  const textures=new Set(Object.values(muscleSurface));
   scene.traverse(object=>{
     if(object.geometry)geometries.add(object.geometry);
     if(object.material){
