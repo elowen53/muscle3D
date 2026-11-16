@@ -18,3 +18,16 @@ coverage/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Dependencies and generated output
+node_modules/
+dist/
+.vite/
+coverage/
+test-results/
+playwright-report/
+
+# Local environment
+.env
+.env.*
+!.env.example
