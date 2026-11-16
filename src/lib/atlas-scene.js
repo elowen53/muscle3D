@@ -156,14 +156,27 @@ function wAt(st,v,y){
 /* 片状 / 扇形肌：起点边 O → 止点边 I（可选中间边 M 让纤维呈弧形），沿表面铺开并带厚度 */
 function buildSheet(d){
   const nu=Math.ceil((d.nu||10)*1.5),nv=Math.ceil((d.nv||12)*1.5),ax=d.ax||[0,0],t0=d.t0??.08,t1=d.t1??.08,G=[],R={b:[],o:[],tend:[],v:[],uv:[],idx:[]};
-  for(let i=0;i<=nu;i++){const u=i/nu,O=crv(d.O,u),I=crv(d.I,u),M=d.M&&crv(d.M,u);
-    for(let j=0;j<=nv;j++){const v=j/nv,p=[0,0,0];
+  // A range splits one continuous surface into separately selectable muscle heads.
+  // Geometry, thickness and edge normals still sample the same parent curves.
+  const surfaceU=u=>d.range?d.range[0]+u*(d.range[1]-d.range[0]):u;
+  const pointAt=(u,v)=>{
+    const O=crv(d.O,clamp(u)),I=crv(d.I,clamp(u)),M=d.M&&crv(d.M,clamp(u)),p=[0,0,0];
+    for(let k=0;k<3;k++)p[k]=M?2*(v-.5)*(v-1)*O[k]-4*v*(v-1)*M[k]+2*v*(v-.5)*I[k]:O[k]+(I[k]-O[k])*v;
+    if(d.wrap!==false)wrapPt(p,.003);return p;
+  };
+  for(let i=0;i<=nu;i++){
+    const u=surfaceU(i/nu),O=crv(d.O,u),I=crv(d.I,u),M=d.M&&crv(d.M,u);
+    for(let j=0;j<=nv;j++){
+      const v=j/nv,p=[0,0,0];
       for(let k=0;k<3;k++)p[k]=M?2*(v-.5)*(v-1)*O[k]-4*v*(v-1)*M[k]+2*v*(v-.5)*I[k]:O[k]+(I[k]-O[k])*v;
-      if(d.wrap!==false)wrapPt(p,.003);G.push(p);}}
+      if(d.wrap!==false)wrapPt(p,.003);G.push(p);
+    }
+  }
   const id=(i,j)=>i*(nv+1)+j,N=(nu+1)*(nv+1),top=[],bot=[];
   for(let i=0;i<=nu;i++)for(let j=0;j<=nv;j++){
     const u=i/nu,v=j/nv,p=G[id(i,j)];
-    const a=G[id(Math.min(nu,i+1),j)],b=G[id(Math.max(0,i-1),j)],c=G[id(i,Math.min(nv,j+1))],e=G[id(i,Math.max(0,j-1))];
+    const sharedEdge=d.range&&(i===0||i===nu);
+    const a=sharedEdge?pointAt(surfaceU(u)+.002,v):G[id(Math.min(nu,i+1),j)],b=sharedEdge?pointAt(surfaceU(u)-.002,v):G[id(Math.max(0,i-1),j)],c=G[id(i,Math.min(nv,j+1))],e=G[id(i,Math.max(0,j-1))];
     const ref=nrm([p[0]-ax[0],0,p[2]-ax[1]]);
     let n=crs([a[0]-b[0],a[1]-b[1],a[2]-b[2]],[c[0]-e[0],c[1]-e[1],c[2]-e[2]]);
     if(Math.hypot(n[0],n[1],n[2])<1e-7)n=ref;else{n=nrm(n);if(dot(n,ref)<0)n=[-n[0],-n[1],-n[2]];}
@@ -171,7 +184,8 @@ function buildSheet(d){
     if(d.mod){const q=d.mod(u,v);hm=q.h;tend=Math.max(tend,q.t);}
     /* eu：两侧边缘保留的厚度比例（与相邻肌束相接的一侧不收薄到 0，避免出现缝隙） */
     const ea=d.eu?Math.asin(d.eu[0]*d.eu[0])/Math.PI:0,eb=d.eu?Math.asin(d.eu[1]*d.eu[1])/Math.PI:0;
-    const h=d.T*Math.pow(Math.sin(Math.PI*(ea+u*(1-ea-eb))),.5)*Math.pow(Math.min(1,v/.1,(1-v)/.1),.6)*(1-.5*tend)*hm;
+    const crossU=d.range?surfaceU(u):ea+u*(1-ea-eb);
+    const h=d.T*Math.pow(Math.sin(Math.PI*crossU),.5)*Math.pow(Math.min(1,v/.1,(1-v)/.1),.6)*(1-.5*tend)*hm;
     top.push({p,o:[n[0]*h,n[1]*h,n[2]*h],tend,v,u});bot.push({p,o:[-n[0]*h*.3,-n[1]*h*.3,-n[2]*h*.3],tend,v,u});
   }
   for(const q of top.concat(bot)){R.b.push(...q.p);R.o.push(...q.o);R.tend.push(q.tend);R.v.push(q.v);R.uv.push(q.u*(d.rep||.5),q.v);}
@@ -314,15 +328,14 @@ const SHAPES={
  pec_clav:[sh([[.025,1.462,.066],[.06,1.468,.066],[.105,1.473,.052]],[[.208,1.33,.04],[.207,1.31,.04],[.206,1.295,.04]],.024,{dyn:ARMD,t1:.12})],
  pec_minor:[sh([S(34,1.375,.002),S(38,1.335,.002),S(43,1.295,.002)],[[.163,1.458,.034],[.166,1.455,.036],[.169,1.452,.036]],.013,{stops:[[0,'thorax'],[.6,'thorax'],[1,'girdle']],t1:.15})],
  serratus:[0,1,2,3].map(i=>{const y=1.335-i*.04;return sh([S(52+i*4,y+.014,.002),S(52+i*4,y-.014,.002)],[S(92,y+.046,.002),S(92,y+.02,.002)],.014,{seg:'thorax',nu:4,nv:8,t0:.03,t1:.03});}),
- /* 三角肌：一整块包住肩头的倒三角形肌肉。起点是一条连续的弧（锁骨外 1/3 → 肩峰 → 肩胛冈），
-    三束肌纤维紧挨着向下收拢，共同止于肱骨中段外侧的三角肌粗隆；这里把同一张曲面按起点分成前、中、后三束 */
+ /* 三角肌：三束共用一张较薄的肩部包覆曲面，按连续区间分开选取。
+    肩峰附近保持圆弧，肌腹贴近上臂并逐渐收拢，避免曲线隆起与额外厚度叠成块状护肩。 */
  ...(()=>{
    const O=[[.126,1.478,.044],[.155,1.483,.037],[.184,1.488,.021],[.201,1.49,0],[.188,1.488,-.022],S(127,1.462,.005),S(150,1.447,.005)];
-   const M=[[.148,1.398,.06],[.19,1.405,.07],[.23,1.4,.046],[.252,1.395,0],[.234,1.395,-.042],[.2,1.385,-.072],S(128,1.385,.02)];
-   const I=[[.219,1.277,.013],[.223,1.271,.009],[.226,1.266,.004],[.228,1.262,0],[.226,1.266,-.004],[.223,1.271,-.009],[.219,1.277,-.013]];
-   const sub=(p,a,b)=>[0,1,2,3,4].map(i=>crv(p,a+(b-a)*i/4));
-   const head=(a,b,T,eu)=>[sh(sub(O,a,b),sub(I,a,b),T,{M:sub(M,a,b),eu,wrap:false,dyn:{ref:'girdle',ins:'uarm',m:.5,md:true,kmax:1.15},ax:[.185,0],nu:10,nv:14,t0:.04,t1:.1})];
-   return {delt_ant:head(0,.37,.03,[0,.8]),delt_mid:head(.345,.615,.034,[.8,.8]),delt_post:head(.59,1,.03,[.8,0])};
+   const M=[[.154,1.412,.05],[.189,1.417,.055],[.224,1.414,.036],[.239,1.409,0],[.222,1.407,-.035],[.192,1.398,-.055],S(128,1.398,.01)];
+   const I=[[.219,1.295,.013],[.223,1.289,.009],[.226,1.284,.004],[.228,1.28,0],[.226,1.284,-.004],[.223,1.289,-.009],[.219,1.295,-.013]];
+   const head=(a,b)=>[sh(O,I,.016,{M,range:[a,b],wrap:false,dyn:{ref:'girdle',ins:'uarm',m:.5,md:true,kmax:1.08},ax:[.185,0],nu:10,nv:14,t0:.04,t1:.14})];
+   return {delt_ant:head(0,.35),delt_mid:head(.35,.65),delt_post:head(.65,1)};
  })(),
  trap:[sh([[.012,1.6,-.05],[.012,1.555,-.056],[.012,1.515,-.066]],[[.125,1.483,.022],[.165,1.491,0],[.188,1.491,-.02]],.022,{M:[[.05,1.565,-.02],[.075,1.53,-.04],[.095,1.505,-.06]],stops:[[0,'thorax'],[.45,'thorax'],[1,'girdle']]}),
    sh([S(178,1.505),S(178,1.46),S(178,1.415)],[[.188,1.489,-.024],S(127,1.466,.004),S(150,1.448,.004)],.018,{t0:.1,stops:[[0,'thorax'],[.6,'thorax'],[1,'girdle']]}),
