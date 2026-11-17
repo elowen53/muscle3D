@@ -51,7 +51,7 @@ export default function App() {
     <main className="workspace">
       <AnatomyViewport store={store} />
       <aside className="library-panel" aria-label="解剖学习资料">
-        <div className="library-heading"><div><p className="eyebrow">EXPLORE YOUR BODY</p><h2>身体的运动地图</h2></div><Badge variant="secondary">{MUSCLES.length} 块肌肉</Badge></div>
+        <div className="library-heading"><div><p className="eyebrow">EXPLORE YOUR BODY</p><h2>身体的运动地图</h2></div><Badge variant="secondary">{MUSCLES.length} 个肌肉条目</Badge></div>
         <Tabs value={state.tab} onValueChange={(tab) => { setQuery(''); store.setTab(tab) }} className="library-tabs">
           <TabsList className="library-tab-list"><TabsTrigger value="m"><BookOpen className="size-4" />肌肉图谱</TabsTrigger><TabsTrigger value="a"><Dumbbell className="size-4" />关节动作</TabsTrigger></TabsList>
           <div className="search-field"><Search className="size-4" /><Input aria-label="搜索肌肉或动作" placeholder={state.tab === 'm' ? '搜索肌肉、英文名或部位…' : '搜索关节或训练动作…'} value={query} onChange={(event) => setQuery(event.target.value)} /></div>
@@ -59,12 +59,12 @@ export default function App() {
             <TabsContent value="m" className="m-0" tabIndex={0}>
               {muscle && <MuscleDetail muscle={muscle} store={store} />}
               <AtlasList groups={REGIONS} items={MUSCLES} groupKey="r" selected={state.muscle} onSelect={store.selectMuscle} query={query} />
-              <p className="library-note">肌肉按解剖学起止点和纤维走向建模，随关节运动被拉长或缩短。白色部分为肌腱与腱膜；标有「深层」的肌肉可通过切换图层查看。肩胛下肌、臀小肌等完全被骨骼遮挡的肌肉仅以文字说明。</p>
+              <p className="library-note">模型为解剖示意，部分条目合并多个肌头或肌群。白色表示肌腱、腱膜或骨骼；可切换查看深层肌。</p>
             </TabsContent>
             <TabsContent value="a" className="m-0" tabIndex={0}>
               {action && <ActionDetail key={action.id} action={action} store={store} playing={state.playing} />}
               <AtlasList groups={AGROUPS} items={ACTIONS} groupKey="g" selected={state.action} onSelect={store.selectAction} query={query} />
-              <p className="library-note">活动范围为健康成年人的参考值，个体差异明显。「向心 / 离心」按对抗重力或外部阻力的常规训练情形标注。</p>
+              <p className="library-note">动画展示运动方向，角度与肌肉着色均为示意。</p>
             </TabsContent>
           </div></ScrollArea>
         </Tabs>

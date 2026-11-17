@@ -28,7 +28,7 @@ export function AnatomyViewport({ store }) {
       <div className="stage-footer">
         {state.action && <div className="model-legend" aria-label="肌肉颜色图例">
           <span><i className="role-dot ago" />原动肌</span>
-          <span><i className="role-dot syn" />协同肌</span>
+          <span><i className="role-dot syn" />协同 / 稳定肌</span>
           <span><i className="role-dot ant" />拮抗肌</span>
         </div>}
         <div className="viewport-controls">

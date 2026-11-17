@@ -45,9 +45,7 @@ export function MuscleDetail({ muscle, store }) {
 
 function ActionPlayer({ action, store, playing }) {
   const { progress, direction } = useSyncExternalStore(store.subscribePlayback, store.getPlaybackSnapshot)
-  const concentric = action.eccFirst ? -1 : 1
-  const phase = direction === 0 ? '等长收缩' : direction === concentric ? '向心收缩' : '离心收缩'
-  const explanation = direction === 0 ? '保持张力，长度不变' : direction === concentric ? '发力并缩短' : '在张力下被拉长'
+  const phase = direction === 0 ? '停留' : direction > 0 ? '正向演示' : '返回起始位'
   return <div className="action-player">
     <div className="flex items-center gap-4">
       <Button size="icon" className="rounded-full shrink-0" aria-label={playing ? '暂停动作' : '播放动作'} onClick={store.togglePlaying}>
@@ -55,7 +53,8 @@ function ActionPlayer({ action, store, playing }) {
       </Button>
       <Slider aria-label="动作进度" value={[Math.round(progress * 1000)]} max={1000} step={1} onValueChange={([value]) => store.seek(value / 1000)} />
     </div>
-    <p className="phase-text">原动肌：<strong>{phase}</strong><span>（{explanation}）</span>{!playing && <Badge variant="outline">已暂停</Badge>}</p>
+    <p className="phase-text">播放阶段：<strong>{phase}</strong>{!playing && <Badge variant="outline">已暂停</Badge>}</p>
+    <p className="subtle-note">角度为示意值；播放方向不代表肌肉收缩方式。</p>
     <div className="angle-readings">
       {action.angs.map(([label, from, to]) => {
         const value = Math.round(from + (to - from) * progress)
@@ -66,22 +65,24 @@ function ActionPlayer({ action, store, playing }) {
 }
 
 export function ActionDetail({ action, store, playing }) {
-  const roles = [['原动肌 · 主要发力', action.ago, 'ago'], ['协同肌 / 稳定肌', action.syn, 'syn'], ['拮抗肌 · 被拉长、需放松', action.ant, 'ant']]
+  const roles = [['原动肌', action.ago, 'ago'], ['协同 / 稳定肌', action.syn, 'syn'], ['拮抗肌', action.ant, 'ant']]
   const hasDeep = [...action.ago, ...action.syn, ...action.ant].some((id) => MUSCLE_BY_ID[id].deep)
   return <Card className="detail-card" aria-label={`${action.cn}详情`}>
     <DetailHeader title={action.cn} description={action.en} onClose={store.clearSelection} />
     <CardContent>
-      <dl className="action-meta"><dt>运动平面 / 轴</dt><dd>{action.plane}</dd><dt>活动范围</dt><dd>{action.rom}</dd>
+      <dl className="action-meta"><dt>运动平面 / 轴</dt><dd>{action.plane}</dd><dt>本例演示范围</dt><dd>{action.rom}</dd>
         {action.side === 'L' && <><dt>演示侧</dt><dd>左腿（另一侧支撑）</dd></>}
       </dl>
       <ActionPlayer action={action} store={store} playing={playing} />
+      <p className="subtle-note">分工随姿势与负荷变化；拮抗肌也可共同稳定关节。</p>
+      {action.roleNote && <p className="subtle-note">{action.roleNote}</p>}
       {roles.map(([title, ids, role]) => ids.length > 0 && <DetailSection key={role} title={title}><div className="chip-list">
         {ids.map((id) => <Button key={id} variant="outline" size="sm" className="chip-button" onClick={() => store.selectMuscle(id)}>
           <i className={`role-dot ${role}`} />{MUSCLE_BY_ID[id].cn}{MUSCLE_BY_ID[id].deep && <span className="text-muted-foreground text-[10px]">深层</span>}
         </Button>)}
       </div></DetailSection>)}
       {hasDeep && <p className="subtle-note">开启视图下方的「深层肌」，可在演示中查看被覆盖的肌肉。</p>}
-      {action.deep.length > 0 && <DetailSection title="深层肌 · 模型未显示"><div className="chip-list">{action.deep.map((item) => <Badge key={item} variant="outline" className="border-dashed">{item}</Badge>)}</div></DetailSection>}
+      {action.deep.length > 0 && <DetailSection title="补充参与肌 · 未单独着色"><div className="chip-list">{action.deep.map((item) => <Badge key={item} variant="outline" className="border-dashed">{item}</Badge>)}</div></DetailSection>}
       <DetailSection title="代表训练动作"><div className="chip-list">{action.ex.map((item) => <Badge key={item} variant="secondary">{item}</Badge>)}</div></DetailSection>
       <Note>{action.note}</Note>
     </CardContent>
