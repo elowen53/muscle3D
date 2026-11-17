@@ -215,6 +215,7 @@ function buildSheet(d){
       const w=1-sm((surfaceU(u)-1/3)/.6);
       n=nrm([n[0]*(1-w),n[1]*(1-w),n[2]*(1-w)+w]);
     }
+    if(d.depthDirection)n=nrm(d.depthDirection);
     let tend=sm(Math.max(1-v/t0,1-(1-v)/t1)),hm=1,backHm,backTend=tend;
     if(d.mod){const q=d.mod(u,v);hm=q.h;tend=Math.max(tend,q.t);backHm=q.posteriorH;}
     /* eu：两侧边缘保留的厚度比例（与相邻肌束相接的一侧不收薄到 0，避免出现缝隙） */
@@ -240,13 +241,14 @@ function buildSheet(d){
 /* 梭形肌：沿路径 P 的管状肌腹，两端收细为肌腱 */
 function buildTube(d){
   const nv=d.bone?(d.nv||16):Math.ceil((d.nv||16)*1.5),na=d.bone?10:24,ax=d.ax||[0,0],t0=d.t0??.1,t1=d.t1??.1,tau=d.tau??.24,g=d.g||1,R={b:[],o:[],tend:[],v:[],uv:[],idx:[],seam:na};
+  const pointAt=v=>d.path?d.path(v):crv(d.P,v);
   for(let j=0;j<=nv;j++){
-    const v=j/nv,c=crv(d.P,v);if(d.ball)wrapBall(c,d.ball,d.ball.E[0]);const c1=crv(d.P,Math.min(1,v+.01)),c0=crv(d.P,Math.max(0,v-.01));
+    const v=j/nv,c=pointAt(v);if(d.ball)wrapBall(c,d.ball,d.ball.E[0]);const c1=pointAt(Math.min(1,v+.01)),c0=pointAt(Math.max(0,v-.01));
     const T=nrm([c1[0]-c0[0],c1[1]-c0[1],c1[2]-c0[2]]);
-    let Rr=[c[0]-ax[0],0,c[2]-ax[1]];if(Math.hypot(Rr[0],Rr[2])<1e-5)Rr=[0,0,1];Rr=nrm(Rr);
+    let Rr=d.frameNormal||[c[0]-ax[0],0,c[2]-ax[1]];if(Math.hypot(...Rr)<1e-5)Rr=[0,0,1];Rr=nrm(Rr);
     const k=dot(Rr,T),Nn=nrm([Rr[0]-k*T[0],Rr[1]-k*T[1],Rr[2]-k*T[2]]),B=crs(T,Nn);
     const vv=clamp((v-t0)/(1-t0-t1)),bell=Math.pow(Math.sin(Math.PI*Math.pow(vv,g)),.8)||0;
-    const s=(tau+(1-tau)*bell)*Math.min(1,.35+v/.04,.35+(1-v)/.04),tend=d.bone?0:1-sm(bell*2.4);
+    const s=(tau+(1-tau)*bell)*Math.min(1,.35+v/.04,.35+(1-v)/.04),tend=d.bone?0:d.tendon?1:1-sm(bell*2.4);
     for(let a=0;a<=na;a++){const al=2*Math.PI*a/na,ca=Math.cos(al),sa=Math.sin(al),dd=(sa>=0?d.d:d.d*.55)*s*sa,ww=d.w*s*ca;
       R.b.push(...c);R.o.push(B[0]*ww+Nn[0]*dd,B[1]*ww+Nn[1]*dd,B[2]*ww+Nn[2]*dd);R.tend.push(tend);R.v.push(v);R.uv.push(d.bone?a/na*.25:a/na,v);}
   }
@@ -254,9 +256,9 @@ function buildTube(d){
   R.e0=d.P[0];R.e1=d.P[d.P.length-1];return R;
 }
 /* 躯干与颈部的底层曲面 */
-function buildTorso(){
+function buildTorso(d){
   const ny=60,na=44,R={b:[],o:[],tend:[],v:[],uv:[],idx:[]};
-  for(let j=0;j<=ny;j++){const y=.825+(1.6-.825)*j/ny;
+  for(let j=0;j<=ny;j++){const y=d.y0+(d.y1-d.y0)*j/ny;
     for(let a=0;a<=na;a++){R.b.push(...S(360*a/na,y));R.o.push(0,0,0);R.tend.push(0);R.v.push(0);R.uv.push(a/na,j/ny);}}
   for(let j=0;j<ny;j++)for(let a=0;a<na;a++){const p=j*(na+1)+a,q=p+na+1;R.idx.push(p,p+1,q,p+1,q+1,q);}
   R.e0=[0,0,0];R.e1=[0,0,0];return R;
@@ -293,7 +295,7 @@ function inst(R,d,s,mat,m){
   P.geo=geo;P.m=m;body.add(mesh);pickables.push(mesh);parts.push(P);
 }
 function makePart(d,mat,m){
-  const R=d.geometry||(d.t==='s'?buildSheet(d):d.t==='torso'?buildTorso():buildTube(d));
+  const R=d.geometry||(d.t==='s'?buildSheet(d):d.t==='torso'?buildTorso(d):buildTube(d));
   for(const s of d.mid?[1]:[1,-1])inst(R,d,s,mat,m);
 }
 
@@ -402,7 +404,17 @@ function rebuild(P){
       if(i>=n-k)return toRef(p);
       if(fromScap){const o=scapNow(p),e=toRef(p),t=i/(n-1);return[o[0]+(e[0]-o[0])*t,o[1]+(e[1]-o[1])*t,o[2]+(e[2]-o[2])*t];}
       return dy.m&&i>0?part(p):p;})};
-    a=d2.P[0];b=d2.P[n-1];}
+    a=d2.P[0];b=d2.P[n-1];
+    if(dy.jointArc){
+      // A short common tendon slides around the anterior/medial hip instead
+      // of folding a Catmull-Rom path back on itself during deep flexion.
+      const centre=new THREE.Vector3(...ball.c),start=new THREE.Vector3(...a).sub(centre),end=new THREE.Vector3(...b).sub(centre);
+      const r0=start.length(),r1=end.length();start.normalize();end.normalize();
+      const turn=new THREE.Quaternion().setFromUnitVectors(start,end),rotation=new THREE.Quaternion(),point=new THREE.Vector3();
+      d2.frameNormal=new THREE.Vector3().crossVectors(start,end).normalize().toArray();
+      d2.path=v=>point.copy(start).applyQuaternion(rotation.identity().slerp(turn,v)).multiplyScalar(r0+(r1-r0)*v).add(centre).toArray();
+    }
+  }
   const kk=clamp(Math.sqrt(P.Lr/(Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])||P.Lr)),.78,dy.kmax||1.4);
   if(d.t==='s')d2.T=d.T*kk;else{d2.w=d.w*kk;d2.d=d.d*kk;}
   if(loftRotation){
@@ -437,7 +449,8 @@ function skinAll(){
 }
 
 /* ---------- 蒙皮的底层：躯干、锁骨、髌骨与髌韧带 ---------- */
-makePart({t:'torso',mid:true,stops:[[0,'T'],[1,'T']]},baseMat);
+makePart({t:'torso',name:'abdominal-underlayer',y0:.825,y1:1.30,interiorCover:true,mid:true,stops:[[0,'T'],[1,'T']]},baseMat);
+makePart({t:'torso',y0:1.30,y1:1.6,mid:true,stops:[[0,'T'],[1,'T']]},baseMat);
 makePart({t:'clavicle',name:'clavicle',bone:true,geometry:buildClavicle(),dyn:{ref:'thorax',clavicle:true}},boneMat);
 makePart({t:'manubrium',name:'manubrium',bone:true,mid:true,geometry:buildManubrium(),seg:'thorax'},boneMat);
 makePart({t:'t',bone:true,P:[[.095,.54,.054],[.095,.505,.06],[.095,.47,.052],[.095,.43,.044]],w:.027,d:.012,tau:.55,t0:0,t1:.3,ax:[.095,0],
@@ -565,9 +578,29 @@ const SHAPES={
  })(),
  int_oblique:[sh([S(100,1,.001),S(70,.99,.001),S(45,.985,.001)],[S(95,1.16,.001),S(60,1.19,.001),S(24,1.12,.001)],.011,{stops:TT,t1:.2})],
  scm:[tu([[.018,1.486,.067],[.04,1.53,.03],[.066,1.615,-.02]],.014,.011,{seg:'thorax',tau:.4})],
- iliopsoas:[tu([S(32,.985,0),[.088,.93,.092],[.082,.875,.06],[.072,.85,.025]],.028,.016,{...LEG,t1:.2,stops:[[0,'root'],[.4,'root'],[1,'hip']]})],
- glute_max:[sh([S(152,1,0),S(173,.965,0),S(178,.875,0)],[[.168,.9,-.012],[.162,.83,-.028],[.145,.765,-.044]],.036,{M:[[.155,.965,-.07],[.13,.905,-.098],[.085,.84,-.1]],dyn:{ref:'root',ins:'hip',m:.4},nu:12,nv:14,ax:[.05,0],t1:.12})],
- glute_med:[sh([S(122,1.012),S(96,1.02),S(72,1)],[[.168,.93,-.012],[.172,.925,0],[.17,.925,.012]],.026,{dyn:{ref:'root',ins:'hip'},t1:.15})],
+ // Deep iliopsoas: lumbar fusiform belly and iliac fan converge on the
+ // posteromedial proximal femur. Do not project these internal muscles onto S.
+ iliopsoas:[
+   tu([[.033,1.25,-.025],[.039,1.16,-.018],[.053,1.07,.005],[.073,.985,.045],[.084,.94,.071]],.024,.021,
+     {name:'psoas-major',...LEG,nv:28,tau:.25,t0:.07,t1:.16,stops:TT}),
+   sh([[.056,1.04,-.025],[.098,1.065,-.006],[.137,1.04,.025],[.142,1.005,.04]],
+     [[.078,.942,.070],[.082,.941,.071],[.086,.940,.072],[.090,.939,.072]],.010,
+     {name:'iliacus',wrap:false,seg:'root',nu:14,nv:24,t0:.04,t1:.20,depthDirection:[0,0,1]}),
+   tu([[.084,.94,.071],[.065,.85,-.024]],.005,.004,
+     {name:'iliopsoas-tendon',...LEG,nv:24,tau:1,tendon:true,dyn:{ref:'root',ins:'hip',n:1,ball:.064,jointArc:true}})],
+ // Broad superficial oblique sheet. Upper fibres reach the posterior IT band;
+ // the deeper inferior part ends on the posterolateral femoral tuberosity.
+ glute_max:[sh([S(138,1.018,.002),S(155,.996,.002),S(171,.951,.002),S(178,.895,.002)],
+   [[.193,.87,.006],[.185,.835,-.008],[.151,.800,-.027],[.126,.782,-.038]],.034,
+   {name:'gluteus-maximus',M:[[.156,.975,-.095],[.145,.931,-.127],[.115,.888,-.132],[.072,.847,-.115]],
+     wrap:false,depthDirection:[.18,0,-1],dyn:{ref:'root',ins:'hip',md:true,m:.35,ball:.065,stableSide:true},nu:18,nv:22,ax:[.055,0],t0:.04,t1:.30,
+     mod:(u,v)=>({h:.005+.995*(1-sm((v-.4)/.3)),t:0})})],
+ // Fan from the outer iliac wing to the lateral/superior greater trochanter;
+ // posterior fibres lie beneath maximus while the superior crescent stays exposed.
+ glute_med:[sh([S(143,1.025,.002),S(119,1.038,.002),S(94,1.04,.002),S(69,1.015,.002)],
+   [[.145,.928,-.025],[.153,.923,-.012],[.155,.916,.004],[.149,.908,.020]],.019,
+   {name:'gluteus-medius',M:[S(129,.984,.010),S(110,.995,.012),S(90,.987,.012),S(72,.972,.008)],
+     wrap:false,dyn:{ref:'root',ins:'hip',md:true,m:.3,ball:.065,stableSide:true},nu:16,nv:20,t0:.035,t1:.20,ax:[.095,0]})],
  tfl:[tu([S(64,.995,.004),[.155,.93,.05],[.196,.85,.03],[.214,.72,.014],[.206,.6,.018],[.172,.5,.014],[.15,.465,.012]],.026,.012,{...LEG,t0:.01,t1:.7,tau:.5,nv:24,stops:[[0,'root'],[.1,'root'],[.25,'hip'],[.93,'hip'],[1,'knee']]})],
  rf:[tu([[.11,.94,.06],[.1,.82,.078],[.097,.68,.08],[.095,.57,.066],[.095,.525,.056]],.042,.03,{...LEG,t1:.2,stops:[[0,'root'],[.1,'hip'],[1,'hip']]})],
  vl:[tu([[.15,.9,0],[.16,.8,.03],[.158,.68,.042],[.138,.58,.05],[.112,.53,.052]],.05,.036,{...LEG,t1:.12,stops:[[0,'hip'],[.9,'hip'],[1,'knee']]})],
@@ -653,5 +686,7 @@ function applyPose(p,side){
   }
 }
 
-return { body, seg, piv, parts, pickables, MUSCLES, C_TEND, applyPose, skinAll, setCol, sphereGeo, baseMat, boneMat };
+const interiorCovers=pickables.filter(mesh=>parts.some(p=>p.geo===mesh.geometry&&p.d.interiorCover));
+const setDepthMode=deep=>{for(const mesh of interiorCovers)mesh.visible=!deep;};
+return { body, seg, piv, parts, pickables, MUSCLES, C_TEND, applyPose, skinAll, setCol, setDepthMode, sphereGeo, baseMat, boneMat };
 }

@@ -192,7 +192,7 @@ const MUSCLES = [
   tip:"阔筋膜张肌通过髂胫束参与髋膝稳定。不能仅凭髋外侧紧张就断定它在代偿臀中肌无力。",
   sources:["lower"]},
 
- {id:'iliopsoas',cn:'髂腰肌',en:'Iliopsoas',r:'臀髋',v:20,
+ {id:'iliopsoas',cn:'髂腰肌',en:'Iliopsoas',r:'臀髋',v:20,deep:true,
   o:"腰大肌：T12–L5 椎体侧面及椎间盘、腰椎横突；髂肌：髂窝等",i:'股骨小转子',
   f:["髋关节屈曲","参与腰盆与髋部稳定；下肢固定时可参与躯干相对股骨的前屈"],
   ex:['悬垂举腿','仰卧举腿','高抬腿'],
@@ -273,7 +273,7 @@ const MUSCLES = [
   sources:["lower"]},
 ];
 /* 浅层覆盖肌：切换到“深层肌”时隐藏 */
-['trap','lat','pec_stern','pec_clav','delt_ant','delt_mid','delt_post','glute_max','rf','oblique','gastro','biceps']
+['trap','lat','pec_stern','pec_clav','delt_ant','delt_mid','delt_post','glute_max','rf','rectus','oblique','gastro','biceps']
   .forEach(id=>MUSCLES.find(m=>m.id===id).cover=true);
 
 /* ============================================================

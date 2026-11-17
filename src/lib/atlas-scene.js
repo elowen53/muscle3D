@@ -37,7 +37,7 @@ ring.rotation.x=-Math.PI/2;scene.add(ring);
 const muscleSurface=createMuscleSurface(renderer.capabilities.getMaxAnisotropy());
 
 /* ---------- 模型（骨架、肌肉、蒙皮、姿态）与渲染无关，见 anatomy-model.js ---------- */
-const {body,pickables,MUSCLES,C_TEND,applyPose,skinAll,setCol,sphereGeo,baseMat,boneMat}=createAnatomyModel({muscleSurface});
+const {body,pickables,MUSCLES,C_TEND,applyPose,skinAll,setCol,setDepthMode,sphereGeo,baseMat,boneMat}=createAnatomyModel({muscleSurface});
 scene.add(body);
 const cur={...REST};
 
@@ -71,6 +71,7 @@ function paint(){
     const visible=st.muscle===m.id||(st.deep?!m.cover:!m.deep);
     for(const mesh of m.meshes)mesh.visible=visible;
   }
+  setDepthMode(st.deep);
 }
 
 const cam={theta:rad(25),phi:rad(84),dist:4.5,tx:0,ty:.92,goal:null};
