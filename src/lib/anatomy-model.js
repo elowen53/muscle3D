@@ -334,10 +334,54 @@ function xf(pr,w,x,y,z,out,i){
 }
 /* 跨肩、跨髋的大肌肉：不做旋转蒙皮，而是每帧把止点（随肱骨 / 股骨移动）换算回躯干坐标，
    按“起点 → 止点”重新铺出纤维并贴合体表，这样手臂张开时肌肉是被拉直、拉长，而不是被掀起来 */
+/* 伸肌腱绕铰链关节：近端控制点走样条；最后一段（末个近端点 → 止点）不得穿入半径 r 的关节圆柱，
+   屈曲较大时沿圆柱伸侧走“切线–圆弧–切线”。结果按弧长参数化，并给出肌-腱总长，
+   供 rebuild 把长度变化全部分配给肌腹（肌腱长度保持不变）。 */
+function hingeWrap(pts,C,n,I0,r,lift){
+  const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],A=pts[pts.length-2],I=pts[pts.length-1],a=sub(A,C),i=sub(I,C);
+  // Orient the axis so angles grow from the last proximal point towards the insertion.
+  if(dot(crs(a,sub(I0,C)),n)<0)n=n.map(x=>-x);
+  const perp=v=>{const k=dot(v,n);return[v[0]-k*n[0],v[1]-k*n[1],v[2]-k*n[2]];};
+  const ap=perp(a),ip=perp(i),dA=Math.hypot(...ap),dI=Math.hypot(...ip),e1=nrm(ap),e2=crs(n,e1);
+  let angI=Math.atan2(dot(ip,e2),dot(ip,e1));if(angI<-Math.PI/2)angI+=2*Math.PI;
+  r=Math.min(r,dA*.98,dI*.98);
+  const tA=Math.acos(r/dA),tI=angI-Math.acos(r/dI),tail=[A];
+  if(tI>tA){
+    const steps=Math.max(1,Math.ceil((tI-tA)/.12)),hA=dot(a,n),hI=dot(i,n);
+    const lA=Math.sqrt(dA*dA-r*r),total=lA+r*(tI-tA)+Math.sqrt(dI*dI-r*r);
+    for(let k=0;k<=steps;k++){
+      const th=tA+(tI-tA)*k/steps,h=hA+(hI-hA)*(lA+r*(th-tA))/total,c=r*Math.cos(th),q=r*Math.sin(th);
+      tail.push([0,1,2].map(m=>C[m]+n[m]*h+e1[m]*c+e2[m]*q));
+    }
+  }
+  tail.push(I);
+  // A ghost control point makes the spline leave the last proximal point along the tendon.
+  const prox=pts.slice(0,-1),m=prox.length,Q=[];
+  if(m>1){
+    const u=nrm(sub(tail[1],A)),prev=prox[m-2],L=Math.hypot(...sub(A,prev)),ctl=[...prox,prev.map((x,k)=>x+2*L*u[k])],N=12*(m-1);
+    for(let k=0;k<N;k++)Q.push(crv(ctl,k/N*(m-1)/m));
+  }
+  Q.push(...tail);
+  if(lift){
+    // Lift the proximal samples off the ball, then relax them so the thick belly
+    // is not bent more sharply than its own radius.
+    const end=Q.length-tail.length;
+    for(let k=1;k<end;k++)Q[k]=lift(Q[k]);
+    for(let pass=0;pass<2;pass++)for(let k=1;k<end;k++)Q[k]=Q[k].map((x,m)=>.5*x+.25*(Q[k-1][m]+Q[k+1][m]));
+  }
+  const cum=[0];for(let k=1;k<Q.length;k++)cum.push(cum[k-1]+Math.hypot(...sub(Q[k],Q[k-1])));
+  const length=cum[cum.length-1];
+  return{length,at:v=>{
+    const t=clamp(v)*length;let j=1;while(j<Q.length-1&&cum[j]<t)j++;
+    const f=(t-cum[j-1])/((cum[j]-cum[j-1])||1);return Q[j-1].map((x,k)=>x+(Q[j][k]-x)*f);
+  }};
+}
 const _m=new THREE.Matrix4(),_q=new THREE.Quaternion(),_q2=new THREE.Quaternion(),_q3=new THREE.Quaternion(),_p=new THREE.Vector3();
 function rebuild(P){
   const d=P.d,dy=d.dyn,s=P.s,sd=x=>(x==='root'||x==='lumbar'||x==='thorax')?x:x+(s>0?'L':'R');
-  const fill=R=>{for(let i=0,j=0;i<P.n;i++,j+=3){
+  const fill=R=>{
+    if(d.pathExtensorWrap){P.tend=R.tend;if(P.m?.colors)paint(P,...P.m.colors);}
+    for(let i=0,j=0;i<P.n;i++,j+=3){
     P.b[j]=R.b[j]*s;P.b[j+1]=R.b[j+1];P.b[j+2]=R.b[j+2];P.o[j]=R.o[j]*s;P.o[j+1]=R.o[j+1];P.o[j+2]=R.o[j+2];
     const [A,B,w]=wAt(P.st,R.v[i],R.b[j+1]);P.pr[i]=P.pairOf(A,B);P.w[i]=w;}};
   if(d.pathStops){
@@ -352,6 +396,31 @@ function rebuild(P){
       const point=start.lerp(end,w).applyMatrix4(inverse).add(piv.root);
       return[point.x*s,point.y,point.z];
     });
+    if(d.pathExtensorWrap){
+      const W=d.pathExtensorWrap,joint=sd(W.joint),parent=sd(W.parent),last=d.P[d.P.length-1];
+      const canon=v=>{v.applyMatrix4(inverse).add(piv.root);return[v.x*s,v.y,v.z];};
+      const dir=(x,y,z,frame=parent)=>{const v=new THREE.Vector3(x,y,z).transformDirection(SM[frame]).transformDirection(inverse);return[v.x*s,v.y,v.z];};
+      // A head that also crosses the proximal ball joint passes on its scapular
+      // (inferior) and extensor side instead of cutting through the bone.
+      const side=(down,back)=>nrm(down.map((x,k)=>x+back[k]));
+      // The target radius eases in over 2*soft, so the centreline has no crease where it leaves the ball.
+      const lifter=(centre,e)=>p=>{
+        const {R,soft}=W.ball,x=p.map((v,k)=>v-centre[k]),rho=Math.hypot(...x),h=R+soft-rho;
+        if(h<=0)return p;
+        const target=h<2*soft?rho+h*h/(4*soft):R,b=dot(x,e),t=-b+Math.sqrt(b*b+target*target-rho*rho);
+        return p.map((v,k)=>v+e[k]*t);
+      };
+      const curve=hingeWrap(path,canon(new THREE.Vector3().setFromMatrixPosition(SM[joint])),dir(1,0,0),
+        canon(new THREE.Vector3(last[0]*s,last[1],last[2]).sub(piv[parent]).applyMatrix4(SM[parent])),W.r,
+        W.ball&&lifter(canon(new THREE.Vector3().setFromMatrixPosition(SM[parent])),side(dir(0,-1,0,sd(W.ball.origin)),dir(0,0,-1))));
+      d.restCurve??=hingeWrap(d.P,piv[W.joint+'L'].toArray(),[1,0,0],last,W.r,W.ball&&lifter(piv[W.parent+'L'].toArray(),side([0,-1,0],[0,0,-1])));
+      // Tendons keep their rest length; the belly takes the whole excursion and
+      // conserves its volume. tau is divided back so tendon radius stays constant.
+      const L0=d.restCurve.length,a0=d.t0??.1,a1=d.t1??.1,belly=Math.max(.02,curve.length-(a0+a1)*L0);
+      const fibre=clamp(Math.sqrt((1-a0-a1)*L0/belly),.7,1.5);
+      fill(buildTube({...d,P:path,path:curve.at,frameNormal:dir(0,0,-1),t0:a0*L0/curve.length,t1:a1*L0/curve.length,
+        w:d.w*fibre,d:d.d*fibre,tau:(d.tau??.24)/fibre,transportFrame:true}));return;
+    }
     let frameNormal=d.frameNormal;
     if(d.pathFlexorBow){
       // Move the guide on the crossing side of the muscle. Brachioradialis
@@ -555,6 +624,8 @@ scapBone({t:'t',P:[[.152,1.464,-.018],[.156,1.474,.006],[.166,1.461,.032]],w:.00
 const sh=(O,I,T,o)=>({t:'s',O,I,T,...o}), tu=(P,w,d,o)=>({t:'t',P,w,d,...o,...(o?.pathStops?{dyn:{ref:'root',ins:'hip'}}:{})});
 const TH_ARM=[[0,'thorax'],[.7,'thorax'],[1,'uarm']],DELT=[[0,'girdle'],[.2,'girdle'],[.75,'uarm'],[1,'uarm']],TT=[[0,'T'],[1,'T']];
 const HEAD=.043,ARMD={ref:'thorax',ins:'uarm'},ARMB={...ARMD,ball:HEAD},CUFF={...ARMB,org:'scap'},ONSCAP={ref:'thorax',ins:'scap'},ARM={ax:[.2,0]},LEG={ax:[.095,0]};
+// Triceps tendon wraps the posterior distal humerus/trochlea (bone radius ≤ 15 mm plus tendon thickness).
+const TRI={...ARM,nv:24,pathExtensorWrap:{joint:'elbow',parent:'uarm',r:.022}};
 const SHAPES={
  /* 胸大肌：锁骨内侧半 → 胸骨上部 → 胸肋部构成连续扇形起点边。
     两部分共用分界纤维及其厚度，避免独立收边留下露出胸壁的楔形缺口。
@@ -612,9 +683,9 @@ const SHAPES={
  biceps:[tu([[.185,1.455,.03],[.2,1.36,.04],[.2,1.25,.046],[.2,1.15,.03],ARM_INSERTIONS.biceps],.035,.031,{...ARM,nv:28,t0:.18,t1:.25,pathFlexorBow:.012,pathStops:[[0,'girdle'],[.25,'uarm'],[.75,'uarm'],[1,'elbow']]})],
  coraco:[tu([[.17,1.455,.03],[.18,1.38,.018],[.186,1.3,.01]],.017,.014,{...ARM,stops:[[0,'girdle'],[.3,'uarm'],[1,'uarm']]})],
  brachialis:[tu([[.210,1.27,.014],[.208,1.2,.022],[.206,1.12,.024],ARM_INSERTIONS.brachialis],.03,.02,{...ARM,nv:28,t1:.28,pathFlexorBow:.004,pathStops:[[0,'uarm'],[2/3,'uarm'],[1,'elbow']]})],
- triceps:[tu([[.172,1.4,-.03],[.18,1.32,-.045],[.19,1.24,-.045],[.2,1.16,-.034],ARM_INSERTIONS.triceps],.033,.029,{...ARM,t1:.28,stops:[[0,'girdle'],[.15,'uarm'],[.9,'uarm'],[1,'elbow']]}),
-   tu([[.222,1.38,-.022],[.233,1.3,-.03],[.223,1.22,-.036],[.203,1.16,-.034],ARM_INSERTIONS.triceps],.027,.025,{...ARM,t1:.3,stops:[[0,'uarm'],[.9,'uarm'],[1,'elbow']]}),
-   tu([[.185,1.24,-.02],[.18,1.18,-.03],ARM_INSERTIONS.triceps],.02,.016,{...ARM,stops:[[0,'uarm'],[.85,'uarm'],[1,'elbow']]})],
+ triceps:[tu([[.172,1.4,-.03],[.18,1.32,-.045],[.19,1.24,-.045],[.2,1.16,-.034],ARM_INSERTIONS.triceps],.033,.029,{...TRI,t1:.28,pathExtensorWrap:{...TRI.pathExtensorWrap,ball:{origin:'girdle',R:.046,soft:.006}},pathStops:[[0,'girdle'],[.25,'uarm'],[.75,'uarm'],[1,'elbow']]}),
+   tu([[.222,1.38,-.022],[.233,1.3,-.03],[.223,1.22,-.036],[.203,1.16,-.034],ARM_INSERTIONS.triceps],.027,.025,{...TRI,t1:.3,pathStops:[[0,'uarm'],[.75,'uarm'],[1,'elbow']]}),
+   tu([[.185,1.24,-.02],[.18,1.18,-.03],ARM_INSERTIONS.triceps],.02,.016,{...TRI,pathStops:[[0,'uarm'],[.5,'uarm'],[1,'elbow']]})],
  brachiorad:[tu([[.226,1.2,0],[.233,1.13,.018],[.223,.97,.018],[.22,.885,.012]],.021,.019,
    {...ARM,name:'brachioradialis',nv:28,t1:.4,pathFlexorBow:.012,pathProximalFlexor:true,pathStops:[[0,'uarm'],[1/3,'elbow'],[1,'elbow']]})],
  fflex:[tu([[.172,1.14,0],[.174,1.07,.02],[.185,.98,.022],[.195,.885,.016]],.036,.024,{...ARM,t1:.4,stops:[[0,'uarm'],[.12,'elbow'],[1,'elbow']]}),
@@ -776,16 +847,20 @@ MUSCLES.forEach((m,idx)=>{
   if(!m.parts.length)console.warn('no shape',m.id);
 });
 const _c1=new THREE.Color(),_c2=new THREE.Color();
-function setCol(m,hex,tendHex){
+function paint(P,hex,tendHex){
   _c1.setHex(hex);_c2.setHex(tendHex);
-  for(const P of m.parts){const c=P.col,t=P.tend;
-    for(let i=0,j=0;i<P.n;i++,j+=3){
-      const k=sm(t[i])*.96,shade=P.shade[i]*(1-k)+k;
-      c[j]=(_c1.r+(_c2.r-_c1.r)*k)*shade;
-      c[j+1]=(_c1.g+(_c2.g-_c1.g)*k)*shade;
-      c[j+2]=(_c1.b+(_c2.b-_c1.b)*k)*shade;
-    }
-    P.geo.attributes.color.needsUpdate=true;}
+  const c=P.col,t=P.tend;
+  for(let i=0,j=0;i<P.n;i++,j+=3){
+    const k=sm(t[i])*.96,shade=P.shade[i]*(1-k)+k;
+    c[j]=(_c1.r+(_c2.r-_c1.r)*k)*shade;
+    c[j+1]=(_c1.g+(_c2.g-_c1.g)*k)*shade;
+    c[j+2]=(_c1.b+(_c2.b-_c1.b)*k)*shade;
+  }
+  P.geo.attributes.color.needsUpdate=true;
+}
+function setCol(m,hex,tendHex){
+  m.colors=[hex,tendHex];
+  for(const P of m.parts)paint(P,hex,tendHex);
 }
 
 /* ---------- 姿态 ---------- */
