@@ -215,13 +215,15 @@ function buildSheet(d){
       const w=1-sm((surfaceU(u)-1/3)/.6);
       n=nrm([n[0]*(1-w),n[1]*(1-w),n[2]*(1-w)+w]);
     }
-    let tend=sm(Math.max(1-v/t0,1-(1-v)/t1)),hm=1;
-    if(d.mod){const q=d.mod(u,v);hm=q.h;tend=Math.max(tend,q.t);}
+    let tend=sm(Math.max(1-v/t0,1-(1-v)/t1)),hm=1,backHm,backTend=tend;
+    if(d.mod){const q=d.mod(u,v);hm=q.h;tend=Math.max(tend,q.t);backHm=q.posteriorH;}
     /* eu：两侧边缘保留的厚度比例（与相邻肌束相接的一侧不收薄到 0，避免出现缝隙） */
     const ea=d.eu?Math.asin(d.eu[0]*d.eu[0])/Math.PI:0,eb=d.eu?Math.asin(d.eu[1]*d.eu[1])/Math.PI:0;
     const crossU=d.range?surfaceU(u):ea+u*(1-ea-eb);
     const h=d.T*Math.pow(Math.sin(Math.PI*crossU),.5)*Math.pow(Math.min(1,v/.1,(1-v)/.1),.6)*(1-.5*tend)*hm;
-    top.push({p,o:[n[0]*h,n[1]*h,n[2]*h],tend,v,u});bot.push({p,o:[-n[0]*h*.3,-n[1]*h*.3,-n[2]*h*.3],tend,v,u});
+    const backH=backHm===undefined?h:d.T*Math.pow(Math.sin(Math.PI*crossU),.5)*Math.pow(Math.min(1,v/.1,(1-v)/.1),.6)*(1-.5*backTend)*backHm;
+    if(backHm===undefined)backTend=tend;
+    top.push({p,o:[n[0]*h,n[1]*h,n[2]*h],tend,v,u});bot.push({p,o:[-n[0]*backH*.3,-n[1]*backH*.3,-n[2]*backH*.3],tend:backTend,v,u});
   }
   if(d.ball){   // 厚度方向在腋下可能朝向关节球：加厚后的内外两层同样不得进入球内
     const c=d.ball.c,Rb=d.ball.r-.004;
@@ -471,7 +473,12 @@ const SHAPES={
    return {pec_clav:head(0,1/3),pec_stern:head(1/3,1)};
  })(),
  pec_minor:[sh([S(34,1.375,.002),S(38,1.335,.002),S(43,1.295,.002)],[[.163,1.458,.034],[.166,1.455,.036],[.169,1.452,.036]],.013,{stops:[[0,'thorax'],[.6,'thorax'],[1,'girdle']],t1:.15})],
- serratus:[0,1,2,3].map(i=>{const y=1.335-i*.04;return sh([S(52+i*4,y+.014,.002),S(52+i*4,y-.014,.002)],[S(92,y+.046,.002),S(92,y+.02,.002)],.014,{seg:'thorax',nu:4,nv:8,t0:.03,t1:.03});}),
+ // Exposed inferior digitations on the rib cage. Their posterior continuation
+ // beneath latissimus/scapula and the superior slips are not resolved here.
+ serratus:[0,1,2,3].map(i=>{const y=1.337-i*.036,th=39+i*5;
+   return sh([S(th+10,y+.012,.002),S(th,y,.002),S(th+10,y-.012,.002)],
+     [S(105,y+.052),S(105,y+.040),S(105,y+.028)],.009,
+     {seg:'thorax',nu:8,nv:20,t0:.005,t1:.02});}),
  /* 三角肌：三束共用一张较薄的肩部包覆曲面，按连续区间分开选取。
     肩峰附近保持圆弧，肌腹贴近上臂并逐渐收拢，避免曲线隆起与额外厚度叠成块状护肩。 */
  ...(()=>{
@@ -516,9 +523,46 @@ const SHAPES={
    tu([[.172,1.14,-.004],[.167,1.06,-.006],[.176,.97,-.004],[.184,.885,0]],.02,.018,{...ARM,t1:.4,stops:[[0,'uarm'],[.12,'elbow'],[1,'elbow']]})],
  fext:[tu([[.228,1.14,-.006],[.233,1.07,-.016],[.223,.98,-.02],[.208,.885,-.016]],.03,.02,{...ARM,t1:.4,stops:[[0,'uarm'],[.12,'elbow'],[1,'elbow']]}),
    tu([[.226,1.135,-.012],[.212,1.06,-.03],[.2,.97,-.026],[.19,.885,-.018]],.02,.016,{...ARM,t1:.4,stops:[[0,'uarm'],[.12,'elbow'],[1,'elbow']]})],
- rectus:[sh([S(2,.9),S(11,.9)],[S(2,1.278),S(17,1.29)],.019,{M:[S(2,1.1),S(21,1.1)],stops:TT,nu:8,nv:48,t0:.04,t1:.03,
-   mod:(u,v)=>{let t=0;for(const l of [.524,.683,.84])t=Math.max(t,1-Math.abs(v-l)/.022);t=clamp(t);return{h:1-.8*t,t};}})],
- oblique:[sh([S(40,1.3),S(62,1.265),S(85,1.215),S(106,1.17)],[S(24,1.14),S(27,1.03),S(52,.99),S(98,1)],.016,{stops:TT,nu:12,t1:.16,t0:.04})],
+ ...(()=>{
+   // Metre-scale landmarks for this generic torso, not patient measurements.
+   const pubis=.900,umbilicus=1.105,costal=1.305;
+   const anterior=(x,y,h=.003)=>{const [a,b]=tprof(y);return[x,y,b*Math.pow(Math.max(0,1-Math.pow(x/a,TN)),1/TN)+h];};
+   // A broad strap with a rounded semilunar border, narrowing only near pubis.
+   const borders=v=>crv([[.003,.028,0],[.004,.053,0],[.007,.068,0],[.008,.073,0],[.007,.070,0]],v);
+   const rectusPath=(u,v)=>{const [med,lat]=borders(v),y=pubis+(costal-pubis)*v-.012*u*Math.pow(v,6);
+     return anterior(med+(lat-med)*u,y);};
+   const rectus=sh([rectusPath(0,0),rectusPath(1,0)],[rectusPath(0,1),rectusPath(1,1)],.015,
+     {path:rectusPath,wrap:false,stops:TT,nu:14,nv:64,t0:.055,t1:.025,
+       mod:(u,v)=>{
+         const y=pubis+(costal-pubis)*v;
+         // Three shallow, gently oblique anterior inscriptions. The underlying
+         // belly stays continuous, including the longer infraumbilical segment.
+         let t=0;
+         for(const [j,level] of [umbilicus,1.183,1.263].entries()){
+           const curve=.004*Math.sin(Math.PI*u)+.004*(u-.5)*(j===1?-1:1);
+           const d=Math.abs(y-level-curve)/.008;
+           t=Math.max(t,1-sm(d));
+         }
+         const belly=.82+.18*Math.sin(Math.PI*v);
+         return {h:belly*(1-.32*t)/(1-.41*t),t:.82*t,posteriorH:belly};
+       }});
+   // Rib border is scalloped between serratus digitations. Fibres descend
+   // medially; posterior fibres descend more vertically to the iliac crest.
+   const O=[S(39,1.337,.002),S(44,1.313,.002),S(49,1.301,.002),S(54,1.277,.002),
+     S(59,1.265,.002),S(64,1.241,.002),S(69,1.229,.002),S(80,1.215,.002),S(95,1.19,.002),S(110,1.165,.002)];
+   const I=[S(26,1.268),S(28,1.239),S(30,1.21),S(32,1.181),S(34,1.152),S(36,1.123),S(39,1.094),S(48,1.065),S(72,1.033),S(105,1.002)];
+   const oblique=sh(O,I,.012,{stops:TT,nu:36,nv:24,t0:.005,t1:.24});
+   // Exposed lateral aponeurosis. The anterior rectus sheath is shown opened
+   // over rectus, so its muscle belly remains visible in this dissection view.
+   const apronPath=(u,v)=>{
+     const outer=crv(I,v),innerY=outer[1]-.102*sm((1.12-outer[1])/.118);
+     const rv=clamp((innerY-pubis)/(costal-pubis)),innerX=borders(rv)[1]+.0015;
+     return anterior(innerX+(outer[0]-innerX)*u,innerY+(outer[1]-innerY)*u,.0015);
+   };
+   const apron=sh([apronPath(0,0),apronPath(1,0)],[apronPath(0,1),apronPath(1,1)],.001,
+     {path:apronPath,wrap:false,stops:TT,nu:12,nv:36,t0:.01,t1:.01,mod:()=>({h:1,t:1})});
+   return {rectus:[rectus],oblique:[oblique,apron]};
+ })(),
  int_oblique:[sh([S(100,1,.001),S(70,.99,.001),S(45,.985,.001)],[S(95,1.16,.001),S(60,1.19,.001),S(24,1.12,.001)],.011,{stops:TT,t1:.2})],
  scm:[tu([[.018,1.486,.067],[.04,1.53,.03],[.066,1.615,-.02]],.014,.011,{seg:'thorax',tau:.4})],
  iliopsoas:[tu([S(32,.985,0),[.088,.93,.092],[.082,.875,.06],[.072,.85,.025]],.028,.016,{...LEG,t1:.2,stops:[[0,'root'],[.4,'root'],[1,'hip']]})],
