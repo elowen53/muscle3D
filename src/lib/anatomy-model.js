@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { MUSCLES as muscleData } from '../data/anatomy.js';
 import { smoothMuscleSeam } from './muscle-surface.js';
 import { buildClavicle, buildManubrium, claviclePoint, CLAVICLE_SC, CLAVICLE_AC, ACROMION_CONTACT } from './clavicle.js';
+import { buildArmBones, CARPALS, ARM_INSERTIONS } from './arm-bones.js';
 
 export const POSE_KEYS=['shFlex','shAbd','shHoriz','shRot','elbow','shrug','trunk','hipFlex','hipAbd','knee','ankle','tiptoe','thighA','shinB','tilt'];
 export const REST_POSE=Object.freeze({...Object.fromEntries(POSE_KEYS.map(k=>[k,0])),shAbd:11});
@@ -152,9 +153,24 @@ function cyl(sn,x,z,y0,y1,rBot,rTop,mat){
   }
 }
 ell(['thorax',0,1.705,-.005,.078,.098,.095]);ell(['thorax',0,1.655,.028,.062,.085,.068]);ell(['thorax',0,1.665,.098,.011,.02,.012]);
-ell(['uarm',.2,1.43,0,.033,.033,.033]);cyl('uarm',.2,0,1.13,1.43,.027,.03);
-ell(['elbow',.2,1.13,-.004,.034,.03,.03]);ell(['elbow',.2,1.0,0,.028,.14,.02]);ell(['elbow',.2,.875,0,.027,.02,.016]);
-ell(['wrist',.2,.81,.004,.038,.05,.013]);
+for(const {name,segment,geometry} of buildArmBones()){
+  for(const [side,s] of [['L',1],['R',-1]]){
+    const geo=s===1?geometry:geometry.clone();
+    if(s<0){
+      geo.scale(-1,1,1);
+      const indices=geo.index.array;
+      for(let i=0;i<indices.length;i+=3){const a=indices[i];indices[i]=indices[i+1];indices[i+1]=a;}
+    }
+    const mesh=new THREE.Mesh(geo,boneMat);mesh.name=name+side;mesh.userData.bone=name;
+    place(mesh,segment+side,s,0,0,0);
+  }
+}
+for(const [name,x,y,z,sx,sy,sz] of CARPALS)for(const [side,s] of [['L',1],['R',-1]]){
+  const mesh=new THREE.Mesh(sphereGeo,boneMat);mesh.scale.set(sx,sy,sz);
+  mesh.name=name+side;mesh.userData.bone=name;place(mesh,'wrist'+side,s,x,y,z);
+}
+// Keep the existing hand silhouette, with room for the two carpal rows above it.
+ell(['wrist',.2,.802,.004,.038,.034,.013]);
 [.0,.018,.036,.053].forEach((dx,i)=>ell(['wrist',.174+dx,.728-[.008,0,.003,.014][i],.004,.0082,[.04,.046,.044,.036][i],.0085]));
 ell(['wrist',.243,.8,.014,.0105,.038,.011,0,0,-24]);
 ell(['hip',.095,.93,0,.058,.058,.058]);cyl('hip',.095,0,.5,.93,.04,.052);
@@ -336,10 +352,29 @@ function rebuild(P){
       const point=start.lerp(end,w).applyMatrix4(inverse).add(piv.root);
       return[point.x*s,point.y,point.z];
     });
+    let frameNormal=d.frameNormal;
+    if(d.pathFlexorBow){
+      // The distal flexor tendon glides anteriorly as the forearm approaches
+      // the arm; a guide fixed below the hinge would reverse into a hairpin.
+      const guide=path.length-2,from=path[guide-1],to=path[guide+1];
+      const anterior=new THREE.Vector3(0,0,1).transformDirection(SM[sd('uarm')]).transformDirection(inverse);
+      anterior.x*=s;
+      frameNormal=anterior.toArray();
+      path[guide]=from.map((x,k)=>x+(to[k]-x)*.65+anterior.getComponent(k)*d.pathFlexorBow);
+    }
     const length=path.slice(1).reduce((sum,p,i)=>sum+Math.hypot(...p.map((v,k)=>v-path[i][k])),0);
     const restLength=d.P.slice(1).reduce((sum,p,i)=>sum+Math.hypot(...p.map((v,k)=>v-d.P[i][k])),0);
     const scale=clamp(Math.sqrt(restLength/length),.8,1.25);
     let wrappedPath;
+    if(d.pathFlexorBow){
+      // A Bezier centreline has no Catmull-Rom overshoot when flexion brings
+      // the distal guides close together. Preserve both anatomical endpoints.
+      wrappedPath=v=>{
+        const points=path.map(p=>p.slice());
+        for(let n=points.length-1;n>0;n--)for(let i=0;i<n;i++)for(let k=0;k<3;k++)points[i][k]+=(points[i+1][k]-points[i][k])*v;
+        return points[0];
+      };
+    }
     if(d.pathHipWrap){
       const centre=[piv.hipL.x,piv.hipL.y,piv.hipL.z];
       wrappedPath=v=>{
@@ -348,7 +383,7 @@ function rebuild(P){
         return point.map((x,k)=>x+(outside[k]-x)*weight);
       };
     }
-    fill(buildTube({...d,P:path,path:wrappedPath,w:d.w*scale,d:d.d*scale,transportFrame:true}));return;
+    fill(buildTube({...d,P:path,path:wrappedPath,frameNormal,w:d.w*scale,d:d.d*scale,transportFrame:true}));return;
   }
   /* 肩胛骨当前相对胸廓的上回旋角与上提量（取自肩带骨段） */
   const G=seg[sd('girdle')],ang=Math.abs(G.rotation.z),lift=G.position.y-(piv.girdleL.y-piv.thorax.y),shiftX=G.position.x*s-SCAP_X;
@@ -571,12 +606,12 @@ const SHAPES={
  erector:[tu([S(176,1.1,.003),S(176,1.24,.006),S(176,1.38,.006),S(176,1.475,.002)],.011,.009,{stops:TT,t0:.1,t1:.1,tau:.4,nv:22}),
    tu([S(173,.975,.004),S(171,1.08,.01),S(170,1.21,.01),S(169,1.35,.007),S(170,1.47,.003),S(166,1.545,.002)],.021,.016,{stops:TT,t0:.08,t1:.14,tau:.4,g:.7,nv:32}),
    tu([S(167,.985,.004),S(164,1.07,.009),S(162,1.19,.008),S(161,1.31,.005),S(162,1.435,.002)],.017,.012,{stops:TT,t0:.08,t1:.12,tau:.4,g:.75,nv:28})],
- biceps:[tu([[.185,1.455,.03],[.2,1.36,.04],[.2,1.25,.046],[.2,1.15,.03],[.208,1.09,.012]],.035,.031,{...ARM,t0:.18,t1:.16,stops:[[0,'girdle'],[.12,'uarm'],[.82,'uarm'],[1,'elbow']]})],
+ biceps:[tu([[.185,1.455,.03],[.2,1.36,.04],[.2,1.25,.046],[.2,1.15,.03],ARM_INSERTIONS.biceps],.035,.031,{...ARM,nv:28,t0:.18,t1:.25,pathFlexorBow:.012,pathStops:[[0,'girdle'],[.25,'uarm'],[.75,'uarm'],[1,'elbow']]})],
  coraco:[tu([[.17,1.455,.03],[.18,1.38,.018],[.186,1.3,.01]],.017,.014,{...ARM,stops:[[0,'girdle'],[.3,'uarm'],[1,'uarm']]})],
- brachialis:[tu([[.222,1.27,.012],[.226,1.2,.022],[.206,1.12,.024],[.195,1.085,.012]],.03,.02,{...ARM,stops:[[0,'uarm'],[.7,'uarm'],[1,'elbow']]})],
- triceps:[tu([[.172,1.4,-.03],[.18,1.32,-.045],[.19,1.24,-.045],[.2,1.16,-.034],[.2,1.12,-.03]],.033,.029,{...ARM,t1:.28,stops:[[0,'girdle'],[.15,'uarm'],[.9,'uarm'],[1,'elbow']]}),
-   tu([[.222,1.38,-.022],[.233,1.3,-.03],[.223,1.22,-.036],[.203,1.14,-.034],[.2,1.12,-.03]],.027,.025,{...ARM,t1:.3,stops:[[0,'uarm'],[.9,'uarm'],[1,'elbow']]}),
-   tu([[.185,1.24,-.02],[.18,1.18,-.03],[.195,1.125,-.03]],.02,.016,{...ARM,stops:[[0,'uarm'],[.85,'uarm'],[1,'elbow']]})],
+ brachialis:[tu([[.210,1.27,.014],[.208,1.2,.022],[.206,1.12,.024],ARM_INSERTIONS.brachialis],.03,.02,{...ARM,nv:28,t1:.28,pathFlexorBow:.004,pathStops:[[0,'uarm'],[2/3,'uarm'],[1,'elbow']]})],
+ triceps:[tu([[.172,1.4,-.03],[.18,1.32,-.045],[.19,1.24,-.045],[.2,1.16,-.034],ARM_INSERTIONS.triceps],.033,.029,{...ARM,t1:.28,stops:[[0,'girdle'],[.15,'uarm'],[.9,'uarm'],[1,'elbow']]}),
+   tu([[.222,1.38,-.022],[.233,1.3,-.03],[.223,1.22,-.036],[.203,1.16,-.034],ARM_INSERTIONS.triceps],.027,.025,{...ARM,t1:.3,stops:[[0,'uarm'],[.9,'uarm'],[1,'elbow']]}),
+   tu([[.185,1.24,-.02],[.18,1.18,-.03],ARM_INSERTIONS.triceps],.02,.016,{...ARM,stops:[[0,'uarm'],[.85,'uarm'],[1,'elbow']]})],
  brachiorad:[tu([[.226,1.2,0],[.233,1.13,.018],[.229,1.05,.024],[.223,.95,.018],[.22,.885,.012]],.021,.019,{...ARM,t1:.4,stops:[[0,'uarm'],[.2,'uarm'],[.45,'elbow'],[1,'elbow']]})],
  fflex:[tu([[.172,1.14,0],[.174,1.07,.02],[.185,.98,.022],[.195,.885,.016]],.036,.024,{...ARM,t1:.4,stops:[[0,'uarm'],[.12,'elbow'],[1,'elbow']]}),
    tu([[.172,1.14,-.004],[.167,1.06,-.006],[.176,.97,-.004],[.184,.885,0]],.02,.018,{...ARM,t1:.4,stops:[[0,'uarm'],[.12,'elbow'],[1,'elbow']]})],
