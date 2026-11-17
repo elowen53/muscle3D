@@ -4,8 +4,9 @@ import { ACTIONS } from '../src/data/anatomy.js'
 import { createAnatomyModel, actionPose, REST_POSE } from '../src/lib/anatomy-model.js'
 
 const model=createAnatomyModel()
-const heads=model.parts.filter(p=>p.m?.id==='pec_clav')
-model.parts.splice(0,model.parts.length,...heads)
+const chest=model.parts.filter(p=>['pec_clav','pec_stern'].includes(p.m?.id))
+const heads=chest.filter(p=>p.m.id==='pec_clav')
+model.parts.splice(0,model.parts.length,...chest)
 const pose=p=>{model.applyPose(p);model.skinAll()}
 const action=id=>ACTIONS.find(a=>a.id===id)
 const distance=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1],p[2]-q[2])
@@ -36,6 +37,7 @@ function measure(part) {
 
 pose(REST_POSE)
 const rest=heads.map(measure)
+const chestRest=chest.map(measure)
 // Poses at or below the horizontal with the arm beside or in front of the body, where the taut path is used on its own.
 const POSES=[['sh_flex',.25],['sh_flex',.45],['sh_abd',.25],['sh_abd',.45],['sh_hadd',0],['sh_hadd',.5],['sh_hadd',1],['rdl',1]]
 
@@ -84,4 +86,19 @@ test('both sides match and the rest shape does not depend on the pose history',(
   }
   pose(actionPose(action('sh_flex'),1));pose(REST_POSE)
   heads.map(measure).forEach((now,i)=>assert.ok(Math.abs(now.belly-rest[i].belly)<1e-9&&Math.abs(now.slack-rest[i].slack)<1e-9,'rest shape changed after a full elevation'))
+})
+
+test('both chest heads keep their tendon length through the full shoulder extension',()=>{
+  for(let step=0;step<=20;step++) {
+    pose(actionPose(action('sh_ext'),step/20))
+    chest.forEach((part,i)=>{
+      const now=measure(part),reference=chestRest[i]
+      assert.ok(Math.abs(now.tendon/reference.tendon-1)<.05,
+        `${part.m.id}, side ${part.s}, step ${step}: extension stretches the tendon`)
+      assert.ok(now.slack<reference.slack+.065,
+        `${part.m.id}, side ${part.s}, step ${step}: extension buckles the belly`)
+      assert.ok(now.width/reference.width>.7,
+        `${part.m.id}, side ${part.s}, step ${step}: extension collapses the belly width`)
+    })
+  }
 })

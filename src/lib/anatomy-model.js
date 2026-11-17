@@ -519,6 +519,22 @@ function rebuild(P){
         return point.map((x,k)=>x+(outside[k]-x)*weight);
       };
     }
+    if(d.pathShoulderWrap){
+      // Extension pulls the proximal flexor through the humeral head. Bow the
+      // centreline as a whole toward the girdle's anterior side; projecting
+      // individual shell vertices makes a crease and changes the neutral shape.
+      const centre=new THREE.Vector3().setFromMatrixPosition(SM[sd('uarm')]).applyMatrix4(inverse).add(piv.root);
+      const front=new THREE.Vector3(0,0,1).transformDirection(SM[sd('girdle')]).transformDirection(inverse);
+      const C=[centre.x*s,centre.y,centre.z],E=[front.x*s,front.y,front.z];
+      const arm=new THREE.Vector3(0,-1,0).transformDirection(SM[sd('uarm')]).transformDirection(inverse);
+      const behind=-arm.dot(front),weight=sm(behind/.3),curve=wrappedPath;
+      wrappedPath=v=>{
+        const p=curve(v),delta=p.map((x,k)=>x-C[k]),rho=Math.hypot(...delta),soft=.008,R=.045+.01*sm(v/.12),h=R+soft-rho;
+        if(h<=0)return p;
+        const target=h<2*soft?rho+h*h/(4*soft):R,b=dot(delta,E),lift=-b+Math.sqrt(b*b+target*target-rho*rho);
+        return p.map((x,k)=>x+E[k]*lift*weight*sm(v/.025));
+      };
+    }
     fill(buildTube({...d,P:path,path:wrappedPath,frameNormal,w:d.w*scale,d:d.d*scale,transportFrame:true}));return;
   }
   /* 肩胛骨当前相对胸廓的上回旋角与上提量（取自肩带骨段） */
@@ -543,7 +559,6 @@ function rebuild(P){
   _q.copy(SQ[ref]).invert().multiply(SQ[ins]);
   const loftRotation=dy.rotatingLoft?new THREE.Quaternion(_q.x,s*_q.y,s*_q.z,_q.w):null;
   const swing=Math.acos(clamp(1-2*(_q.x*_q.x+_q.z*_q.z),-1,1))/rad(1);   /* 止点骨段相对参考骨段的抬起角（不含绕长轴的旋转） */
-  const behind=-_p.set(0,-1,0).applyQuaternion(_q).z;                    /* 骨干指向身后的分量（后伸时为正） */
   /* 肌腹只跟随骨干的摆动；绕骨干长轴的旋转（肩内 / 外旋）只卷动止点，不应把肌腹从关节球上拧开 */
   if(_q.y*_q.y+_q.w*_q.w>1e-8){_q3.set(0,_q.y,0,_q.w).normalize().invert();_q.multiply(_q3);}
   _q2.set(0,0,0,1).slerp(_q,dy.m||0);
@@ -652,9 +667,9 @@ function rebuild(P){
       /* dy.drape=[a,b]（抬起角，度）：a 以下完全使用绷紧路径；超过水平后止点嵴与起点边反向，
          直纹扇面会自相交叉，故在 a–b 之间过渡到旋转放样路径（及其随抬高变薄的壳厚）。
          过渡只取决于姿态，同一母曲面切出的各肌头因此始终相接。 */
-      // Behind the body the taut fan leaves the underside of the joint open,
-      // so extension hands over to the lofted path as well.
-      const [from,to]=dy.drape,other=path,w=other?Math.max(sm((swing-from)/(to-from)),sm((behind-.2)/.4)):0;
+      // Extension keeps the taut path: the proximal biceps now wraps on its
+      // own, so the chest no longer needs to cover an underlying penetration.
+      const [from,to]=dy.drape,other=path,w=other?sm((swing-from)/(to-from)):0;
       if(w<1)path=(u,v)=>{
         const p=drape(u,v);if(w<=0)return p;
         const q=other(u,v);return p.map((x,k)=>x+(q[k]-x)*w);
@@ -816,7 +831,7 @@ const SHAPES={
  erector:[tu([S(176,1.1,.003),S(176,1.24,.006),S(176,1.38,.006),S(176,1.475,.002)],.011,.009,{stops:TT,t0:.1,t1:.1,tau:.4,nv:22}),
    tu([S(173,.975,.004),S(171,1.08,.01),S(170,1.21,.01),S(169,1.35,.007),S(170,1.47,.003),S(166,1.545,.002)],.021,.016,{stops:TT,t0:.08,t1:.14,tau:.4,g:.7,nv:32}),
    tu([S(167,.985,.004),S(164,1.07,.009),S(162,1.19,.008),S(161,1.31,.005),S(162,1.435,.002)],.017,.012,{stops:TT,t0:.08,t1:.12,tau:.4,g:.75,nv:28})],
- biceps:[tu([[.185,1.455,.03],[.2,1.36,.04],[.2,1.25,.046],[.2,1.15,.03],ARM_INSERTIONS.biceps],.035,.031,{...ARM,nv:28,t0:.18,t1:.25,pathFlexorBow:.012,pathStops:[[0,'girdle'],[.25,'uarm'],[.75,'uarm'],[1,'elbow']]})],
+ biceps:[tu([[.185,1.455,.03],[.2,1.36,.04],[.2,1.25,.046],[.2,1.15,.03],ARM_INSERTIONS.biceps],.035,.031,{...ARM,nv:28,t0:.18,t1:.25,pathFlexorBow:.012,pathShoulderWrap:true,pathStops:[[0,'girdle'],[.25,'uarm'],[.75,'uarm'],[1,'elbow']]})],
  coraco:[tu([[.17,1.455,.03],[.18,1.38,.018],[.186,1.3,.01]],.017,.014,{...ARM,stops:[[0,'girdle'],[.3,'uarm'],[1,'uarm']]})],
  brachialis:[tu([[.210,1.27,.014],[.208,1.2,.022],[.206,1.12,.024],ARM_INSERTIONS.brachialis],.03,.02,{...ARM,nv:28,t1:.28,pathFlexorBow:.004,pathStops:[[0,'uarm'],[2/3,'uarm'],[1,'elbow']]})],
  triceps:[tu([[.172,1.4,-.03],[.18,1.32,-.045],[.19,1.24,-.045],[.2,1.16,-.034],ARM_INSERTIONS.triceps],.033,.029,{...TRI,t1:.28,pathExtensorWrap:{...TRI.pathExtensorWrap,ball:{origin:'girdle',R:.046,soft:.006}},pathStops:[[0,'girdle'],[.25,'uarm'],[.75,'uarm'],[1,'elbow']]}),
