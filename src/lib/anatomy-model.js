@@ -354,13 +354,16 @@ function rebuild(P){
     });
     let frameNormal=d.frameNormal;
     if(d.pathFlexorBow){
-      // The distal flexor tendon glides anteriorly as the forearm approaches
-      // the arm; a guide fixed below the hinge would reverse into a hairpin.
-      const guide=path.length-2,from=path[guide-1],to=path[guide+1];
-      const anterior=new THREE.Vector3(0,0,1).transformDirection(SM[sd('uarm')]).transformDirection(inverse);
-      anterior.x*=s;
-      frameNormal=anterior.toArray();
-      path[guide]=from.map((x,k)=>x+(to[k]-x)*.65+anterior.getComponent(k)*d.pathFlexorBow);
+      // Move the guide on the crossing side of the muscle. Brachioradialis
+      // crosses at its proximal end; biceps/brachialis cross distally.
+      // A guide fixed below the hinge reverses into a hairpin during flexion.
+      const proximal=d.pathProximalFlexor,guide=proximal?1:path.length-2;
+      const from=path[guide-1],to=path[guide+1];
+      const outward=proximal?new THREE.Vector3(s,0,0):new THREE.Vector3(0,0,1);
+      outward.transformDirection(SM[sd(proximal?'elbow':'uarm')]).transformDirection(inverse);
+      outward.x*=s;
+      frameNormal=outward.toArray();
+      path[guide]=from.map((x,k)=>x+(to[k]-x)*(proximal?.45:.65)+outward.getComponent(k)*d.pathFlexorBow);
     }
     const length=path.slice(1).reduce((sum,p,i)=>sum+Math.hypot(...p.map((v,k)=>v-path[i][k])),0);
     const restLength=d.P.slice(1).reduce((sum,p,i)=>sum+Math.hypot(...p.map((v,k)=>v-d.P[i][k])),0);
@@ -368,7 +371,7 @@ function rebuild(P){
     let wrappedPath;
     if(d.pathFlexorBow){
       // A Bezier centreline has no Catmull-Rom overshoot when flexion brings
-      // the distal guides close together. Preserve both anatomical endpoints.
+      // guide points close together. Preserve both anatomical endpoints.
       wrappedPath=v=>{
         const points=path.map(p=>p.slice());
         for(let n=points.length-1;n>0;n--)for(let i=0;i<n;i++)for(let k=0;k<3;k++)points[i][k]+=(points[i+1][k]-points[i][k])*v;
@@ -612,7 +615,8 @@ const SHAPES={
  triceps:[tu([[.172,1.4,-.03],[.18,1.32,-.045],[.19,1.24,-.045],[.2,1.16,-.034],ARM_INSERTIONS.triceps],.033,.029,{...ARM,t1:.28,stops:[[0,'girdle'],[.15,'uarm'],[.9,'uarm'],[1,'elbow']]}),
    tu([[.222,1.38,-.022],[.233,1.3,-.03],[.223,1.22,-.036],[.203,1.16,-.034],ARM_INSERTIONS.triceps],.027,.025,{...ARM,t1:.3,stops:[[0,'uarm'],[.9,'uarm'],[1,'elbow']]}),
    tu([[.185,1.24,-.02],[.18,1.18,-.03],ARM_INSERTIONS.triceps],.02,.016,{...ARM,stops:[[0,'uarm'],[.85,'uarm'],[1,'elbow']]})],
- brachiorad:[tu([[.226,1.2,0],[.233,1.13,.018],[.229,1.05,.024],[.223,.95,.018],[.22,.885,.012]],.021,.019,{...ARM,t1:.4,stops:[[0,'uarm'],[.2,'uarm'],[.45,'elbow'],[1,'elbow']]})],
+ brachiorad:[tu([[.226,1.2,0],[.233,1.13,.018],[.223,.97,.018],[.22,.885,.012]],.021,.019,
+   {...ARM,name:'brachioradialis',nv:28,t1:.4,pathFlexorBow:.012,pathProximalFlexor:true,pathStops:[[0,'uarm'],[1/3,'elbow'],[1,'elbow']]})],
  fflex:[tu([[.172,1.14,0],[.174,1.07,.02],[.185,.98,.022],[.195,.885,.016]],.036,.024,{...ARM,t1:.4,stops:[[0,'uarm'],[.12,'elbow'],[1,'elbow']]}),
    tu([[.172,1.14,-.004],[.167,1.06,-.006],[.176,.97,-.004],[.184,.885,0]],.02,.018,{...ARM,t1:.4,stops:[[0,'uarm'],[.12,'elbow'],[1,'elbow']]})],
  fext:[tu([[.228,1.14,-.006],[.233,1.07,-.016],[.223,.98,-.02],[.208,.885,-.016]],.03,.02,{...ARM,t1:.4,stops:[[0,'uarm'],[.12,'elbow'],[1,'elbow']]}),
