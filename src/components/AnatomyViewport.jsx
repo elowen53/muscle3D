@@ -40,6 +40,7 @@ export function AnatomyViewport({ store }) {
             <RotateCw className={state.spin ? 'animate-spin [animation-duration:6s]' : ''} />自动旋转
           </Button>
           <Button variant={state.skeleton ? 'default' : 'outline'} size="sm" aria-pressed={state.skeleton} onClick={() => store.toggleSkeleton()}>骨骼</Button>
+          <Button variant="outline" size="sm" onClick={() => store.focusPelvis()}>{state.view.focus==='pelvis'?'全身视图':'骨盆特写'}</Button>
           <label className="deep-control" htmlFor="deep-layer"><Layers className="size-4" />深层肌
             <Switch id="deep-layer" checked={state.deep} disabled={state.skeleton} onCheckedChange={() => store.toggleDeep()} aria-label="显示深层肌" />
           </label>

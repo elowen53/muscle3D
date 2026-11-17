@@ -4,6 +4,7 @@ import { Raycaster, Vector3 } from 'three'
 import { createAnatomyModel, REST_POSE, actionPose } from '../src/lib/anatomy-model.js'
 import { ACTIONS, MUSCLE_BY_ID } from '../src/data/anatomy.js'
 import { createAtlasStore } from '../src/lib/atlas-store.js'
+import { FEMUR_LANDMARKS } from '../src/lib/pelvis.js'
 
 const model = createAnatomyModel()
 const hips = model.parts.filter(p => ['glute_max', 'glute_med', 'iliopsoas'].includes(p.m?.id))
@@ -19,7 +20,8 @@ test('posterior maximus covers medius, whose broad iliac fan narrows at the grea
   pose(REST_POSE)
   const meshes = model.pickables.filter(m => ['glute_max', 'glute_med'].includes(m.userData.mid))
   for (const side of [-1, 1]) {
-    for (const [x, y] of [[.13, 1], [.15, .94]]) {
+    // The medius origin now follows the reconstructed lateral iliac blade.
+    for (const [x, y] of [[.14, 1], [.15, .94]]) {
       const hits = new Raycaster(new Vector3(side * x, y, -.4), new Vector3(0, 0, 1)).intersectObjects(meshes)
       assert.equal(hits[0]?.object.userData.mid, 'glute_max')
       assert.ok(hits.some(h => h.object.userData.mid === 'glute_med'))
@@ -71,7 +73,7 @@ test('hip and lumbar motion preserves smooth surfaces and the common iliopsoas t
         const tendon = hips.find(p => p.s === side && p.d.name === 'iliopsoas-tendon')
         assert.ok(ringCentre(psoas, true).distanceTo(ringCentre(tendon)) < .002, 'proximal tendon must remain joined to psoas')
         const hip = side > 0 ? 'hipL' : 'hipR'
-        const distal = new Vector3(side * .065, .85, -.024).sub(model.piv[hip]).applyMatrix4(model.seg[hip].matrixWorld)
+        const distal = new Vector3(...FEMUR_LANDMARKS.lesserTrochanter);distal.x*=side;distal.sub(model.piv[hip]).applyMatrix4(model.seg[hip].matrixWorld)
         assert.ok(ringCentre(tendon, true).distanceTo(distal) < .002, 'lesser-trochanter attachment must follow the femur')
       }
     }

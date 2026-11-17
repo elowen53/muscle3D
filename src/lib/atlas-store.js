@@ -24,7 +24,7 @@ export function seekTime(progress) {
 export function createAtlasStore() {
   let state = {
     tab: 'm', muscle: null, action: null, playing: true, spin: false, deep: false, skeleton: false,
-    view: { angle: 25, version: 0 }, seek: { progress: 0, version: 0 },
+    view: { angle: 25, focus: null, version: 0 }, seek: { progress: 0, version: 0 },
   }
   let playback = { progress: 0, direction: 0 }
   const listeners = new Set()
@@ -33,7 +33,7 @@ export function createAtlasStore() {
     state = { ...state, ...patch }
     listeners.forEach((listener) => listener())
   }
-  const view = (angle) => ({ angle, version: state.view.version + 1 })
+  const view = (angle,focus=null) => ({ angle, focus, version: state.view.version + 1 })
 
   return {
     getSnapshot: () => state,
@@ -55,7 +55,7 @@ export function createAtlasStore() {
       const action = ACTION_BY_ID[id]
       if (!action) return
       playback = { progress: 0, direction: 0 }
-      emit({ action: id, muscle: null, tab: 'a', playing: true, spin: false, view: view(action.view),
+      emit({ action: id, muscle: null, tab: 'a', playing: true, spin: false, view: view(action.view,state.view.focus),
         seek: { progress: 0, version: state.seek.version + 1 } })
       playbackListeners.forEach((listener) => listener())
     },
@@ -64,7 +64,8 @@ export function createAtlasStore() {
       emit({ tab, ...(tab === 'm' ? { action: null } : { muscle: null }) })
     },
     clearSelection: () => emit({ muscle: null, action: null }),
-    lookFrom: (angle) => emit({ view: view(angle), spin: false }),
+    lookFrom: (angle) => emit({ view: view(angle,state.view.focus), spin: false }),
+    focusPelvis: () => emit({ skeleton: true, spin: false, view: view(25,state.view.focus==='pelvis'?null:'pelvis') }),
     togglePlaying: () => emit({ playing: !state.playing }),
     toggleSkeleton: () => emit({ skeleton: !state.skeleton }),
     toggleDeep: () => {

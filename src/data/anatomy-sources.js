@@ -1,6 +1,7 @@
 // Sources checked on 2026-11-17. IDs are shared by the content and its audit record.
 export const CONTENT_REVIEW_DATE = '2026-11-17'
 export const ANATOMY_SOURCES = {
+  pelvis: { label:'OpenStax A&P 2e §8.3 · 骨盆带与骨盆', kind:'开放教材', url:'https://openstax.org/books/anatomy-and-physiology-2e/pages/8-3-the-pelvic-girdle-and-pelvis' },
   upper: { label:'Loyola University · 上肢肌肉解剖表', kind:'医学院教学资料', url:'https://www.stritch.luc.edu/lumen/meded/grossanatomy/homepage/muscletables/upperextremitymuscletable.pdf' },
   lower: { label:'Loyola University · 下肢肌肉解剖表', kind:'医学院教学资料', url:'https://www.stritch.luc.edu/lumen/meded/grossanatomy/homepage/muscletables/lowerextremitymuscletable.pdf' },
   abdomen: { label:'Loyola University · 腹部肌肉解剖表', kind:'医学院教学资料', url:'https://www.stritch.luc.edu/lumen/meded/grossanatomy/homepage/muscletables/abdomenmuscletable.pdf' },

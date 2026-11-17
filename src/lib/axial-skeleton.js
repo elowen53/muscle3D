@@ -51,7 +51,7 @@ export function vertebraField(spec,x,y,z) {
   return f
 }
 
-function sacrumField(x,y,z) {
+export function sacrumField(x,y,z) {
   const t=clamp((1.023-y)/.115), width=mix(.046,.009,t), cz=-.012-.044*Math.sin(t*Math.PI*.65)
   let f=Math.max((Math.hypot(x/width,(z-cz)/mix(.022,.008,t))-1)*.012,.903-y,y-1.026)
   for(const s of [-1,1])f=Math.min(f,ell(x,y,z,s*.035,1.005,-.019,.020,.019,.016))

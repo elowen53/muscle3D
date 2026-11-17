@@ -37,7 +37,7 @@ ring.rotation.x=-Math.PI/2;scene.add(ring);
 const muscleSurface=createMuscleSurface(renderer.capabilities.getMaxAnisotropy());
 
 /* ---------- 模型（骨架、肌肉、蒙皮、姿态）与渲染无关，见 anatomy-model.js ---------- */
-const {body,pickables,MUSCLES,C_TEND,applyPose,skinAll,setCol,setDepthMode,sphereGeo,baseMat,boneMat}=createAnatomyModel({muscleSurface});
+const {body,seg,pickables,MUSCLES,C_TEND,applyPose,skinAll,setCol,setDepthMode,sphereGeo,baseMat,boneMat}=createAnatomyModel({muscleSurface});
 scene.add(body);
 const cur={...REST};
 
@@ -60,6 +60,8 @@ canvas.setAttribute('role', 'img');
 
 function paint(){
   const A=st.action&&AID[st.action];
+  // Keep the side view of the acetabulum unobstructed in the pelvic cutaway.
+  for(const side of ['L','R'])seg['girdle'+side].visible=!(st.skeleton&&st.view.focus==='pelvis');
   for(const m of MUSCLES){
     let c=m.base,t=C_TEND,em=0x000000;
     if(A){
@@ -81,9 +83,10 @@ function paint(){
 
 const cam={theta:rad(25),phi:rad(84),dist:4.5,tx:0,ty:.92,goal:null};
 function updCam(){
-  const sp=Math.sin(cam.phi);
-  camera.position.set(cam.tx+cam.dist*sp*Math.sin(cam.theta),cam.ty+cam.dist*Math.cos(cam.phi),cam.dist*sp*Math.cos(cam.theta));
-  camera.lookAt(cam.tx,cam.ty,0);
+  const sp=Math.sin(cam.phi),following=st.view.focus==='pelvis';
+  const targetY=cam.ty+(following?seg.root.position.y-.98:0),targetZ=following?seg.root.position.z:0;
+  camera.position.set(cam.tx+cam.dist*sp*Math.sin(cam.theta),targetY+cam.dist*Math.cos(cam.phi),targetZ+cam.dist*sp*Math.cos(cam.theta));
+  camera.lookAt(cam.tx,targetY,targetZ);
   key.position.copy(camera.position).add(new THREE.Vector3(1.5,3,0).applyAxisAngle(new THREE.Vector3(0,1,0),cam.theta));
   rim.position.set(-camera.position.x,2.5,-camera.position.z);
 }
@@ -108,7 +111,7 @@ on('pointermove',e=>{
   const dx=e.clientX-p.x,dy=e.clientY-p.y;p.x=e.clientX;p.y=e.clientY;pointerDistance+=Math.abs(dx)+Math.abs(dy);
   if(ptrs.size===2){
     const[a,b]=[...ptrs.values()];const d=Math.hypot(a.x-b.x,a.y-b.y);
-    if(pinch&&d>0)cam.dist=Math.min(9,Math.max(1.5,cam.dist*pinch/d));pinch=d;return;
+    if(pinch&&d>0)cam.dist=Math.min(9,Math.max(.65,cam.dist*pinch/d));pinch=d;return;
   }
   if(p.b===2||e.shiftKey){
     const k=cam.dist*.0011;cam.ty=Math.min(1.8,Math.max(0,cam.ty+dy*k));cam.tx=Math.min(.8,Math.max(-.8,cam.tx-dx*k*Math.cos(cam.theta)));
@@ -124,7 +127,7 @@ function up(e){
 }
 on('pointerup',up);on('pointercancel',up);
 on('pointerleave',()=>setHover(null));
-on('wheel',e=>{e.preventDefault();cam.dist=Math.min(9,Math.max(1.5,cam.dist*Math.exp(e.deltaY*.001)));},{passive:false});
+on('wheel',e=>{e.preventDefault();cam.dist=Math.min(9,Math.max(.65,cam.dist*Math.exp(e.deltaY*.001)));},{passive:false});
 const ray=new THREE.Raycaster(),nd=new THREE.Vector2();
 function pick(e){
   const r=canvas.getBoundingClientRect();
@@ -145,6 +148,7 @@ function hoverAt(e){
 }
 const unsubscribe=store.subscribe(()=>{
   const next=store.getSnapshot();
+  if(next.view.focus!==st.view.focus){cam.ty=next.view.focus==='pelvis'?.97:.92;cam.dist=next.view.focus==='pelvis'?.85:4.5;cam.tx=0;}
   if(next.view.version!==st.view.version)cam.goal=rad(next.view.angle);
   if(next.spin&&!st.spin)cam.goal=null;
   if(next.action!==st.action){time=0;progress=0;direction=0;}
@@ -157,6 +161,7 @@ const unsubscribe=store.subscribe(()=>{
 });
 if(st.action){progress=st.seek.progress;time=seekTime(progress);}
 cam.goal=rad(st.view.angle);
+if(st.view.focus==='pelvis'){cam.ty=.97;cam.dist=.85;}
 let last=performance.now(),first=true,previousSide,lastSkinnedSide;
 function frame(now){
   if(disposed)return;

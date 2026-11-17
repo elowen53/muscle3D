@@ -4,6 +4,7 @@ import { smoothMuscleSeam, updateDeformedNormals } from './muscle-surface.js';
 import { buildClavicle, buildManubrium, claviclePoint, CLAVICLE_SC, CLAVICLE_AC, ACROMION_CONTACT } from './clavicle.js';
 import { buildArmBones, CARPALS, ARM_INSERTIONS } from './arm-bones.js';
 import { createAxialSkeleton } from './axial-skeleton.js';
+import { buildPelvisBones, PELVIS, PELVIC_LANDMARKS, FEMUR_LANDMARKS, iliacPoint, hipRotation } from './pelvis.js';
 
 export const POSE_KEYS=['shFlex','shAbd','shHoriz','shRot','elbow','shrug','trunk','hipFlex','hipAbd','knee','ankle','tiptoe','thighA','shinB','tilt'];
 export const REST_POSE=Object.freeze({...Object.fromEntries(POSE_KEYS.map(k=>[k,0])),shAbd:11});
@@ -38,7 +39,7 @@ for(const [S_,s] of [['L',1],['R',-1]]){
   mk('uarm'+S_,'shoulder'+S_,s*.2,1.43,0);
   mk('elbow'+S_,'uarm'+S_,s*.2,1.13,0);
   mk('wrist'+S_,'elbow'+S_,s*.2,.87,0);
-  mk('hip'+S_,'root',s*.095,.93,0);
+  mk('hip'+S_,'root',s*PELVIS.hip[0],PELVIS.hip[1],PELVIS.hip[2]);
   mk('knee'+S_,'hip'+S_,s*.095,.5,0);
   mk('ankle'+S_,'knee'+S_,s*.095,.08,0);
 }
@@ -175,7 +176,15 @@ for(const [name,x,y,z,sx,sy,sz] of CARPALS)for(const [side,s] of [['L',1],['R',-
 ell(['wrist',.2,.802,.004,.038,.034,.013]);
 [.0,.018,.036,.053].forEach((dx,i)=>ell(['wrist',.174+dx,.728-[.008,0,.003,.014][i],.004,.0082,[.04,.046,.044,.036][i],.0085]));
 ell(['wrist',.243,.8,.014,.0105,.038,.011,0,0,-24]);
-ell(['hip',.095,.93,0,.058,.058,.058]);cyl('hip',.095,0,.5,.93,.04,.052);
+const pelvicCartilageMat=new THREE.MeshStandardMaterial({color:0x94b7bd,roughness:.8});
+for(const {name,segment,geometry,cartilage,mid} of buildPelvisBones()){
+  for(const s of mid?[1]:[1,-1]){
+    const geo=s===1?geometry:geometry.clone();
+    if(s<0){geo.scale(-1,1,1);const indices=geo.index.array;for(let i=0;i<indices.length;i+=3){const a=indices[i];indices[i]=indices[i+1];indices[i+1]=a;}}
+    const mesh=new THREE.Mesh(geo,cartilage?pelvicCartilageMat:boneMat);mesh.name=name+(mid?'':s>0?'L':'R');mesh.userData.bone=name;
+    place(mesh,segment==='root'?'root':segment+(s>0?'L':'R'),s,0,0,0);
+  }
+}
 ell(['knee',.095,.5,0,.046,.044,.046]);cyl('knee',.095,0,.08,.5,.026,.04,boneMat);
 ell(['ankle',.095,.08,0,.034,.034,.036]);ell(['ankle',.095,.04,-.03,.03,.04,.045]);
 ell(['ankle',.095,.04,.055,.04,.036,.09]);ell(['ankle',.095,.022,.14,.044,.022,.04]);
@@ -1010,21 +1019,21 @@ const SHAPES={
  iliopsoas:[
    tu([[.033,1.25,-.025],[.039,1.16,-.018],[.053,1.07,.005],[.073,.985,.045],[.084,.94,.071]],.024,.021,
      {name:'psoas-major',...LEG,nv:28,tau:.25,t0:.07,t1:.16,stops:TT}),
-   sh([[.056,1.04,-.025],[.098,1.065,-.006],[.137,1.04,.025],[.142,1.005,.04]],
+   sh([iliacPoint(1.04,-.025,-.007),iliacPoint(1.065,-.006,-.007),iliacPoint(1.04,.025,-.007),iliacPoint(1.005,.04,-.007)],
      [[.078,.942,.070],[.082,.941,.071],[.086,.940,.072],[.090,.939,.072]],.010,
      {name:'iliacus',wrap:false,seg:'root',nu:14,nv:24,t0:.04,t1:.20,depthDirection:[0,0,1]}),
-   tu([[.084,.94,.071],[.065,.85,-.024]],.005,.004,
+   tu([[.084,.94,.071],FEMUR_LANDMARKS.lesserTrochanter],.005,.004,
      {name:'iliopsoas-tendon',...LEG,nv:24,tau:1,tendon:true,dyn:{ref:'root',ins:'hip',n:1,ball:.064,jointArc:true}})],
  // Broad superficial oblique sheet. Upper fibres reach the posterior IT band;
  // the deeper inferior part ends on the posterolateral femoral tuberosity.
- glute_max:[sh([S(138,1.018,.002),S(155,.996,.002),S(171,.951,.002),S(178,.895,.002)],
+ glute_max:[sh([iliacPoint(1.054,-.055,.007),[.050,1.006,-.050],[.020,.951,-.061],[.008,.895,-.055]],
    [[.193,.87,.006],[.185,.835,-.008],[.151,.800,-.027],[.126,.782,-.038]],.034,
    {name:'gluteus-maximus',M:[[.156,.975,-.095],[.145,.931,-.127],[.115,.888,-.132],[.072,.847,-.115]],
      wrap:false,depthDirection:[.18,0,-1],dyn:{ref:'root',ins:'hip',md:true,m:.35,ball:.065,stableSide:true},nu:18,nv:22,ax:[.055,0],t0:.04,t1:.30,
      mod:(u,v)=>({h:.005+.995*(1-sm((v-.4)/.3)),t:0})})],
  // Fan from the outer iliac wing to the lateral/superior greater trochanter;
  // posterior fibres lie beneath maximus while the superior crescent stays exposed.
- glute_med:[sh([S(143,1.025,.002),S(119,1.038,.002),S(94,1.04,.002),S(69,1.015,.002)],
+ glute_med:[sh([iliacPoint(1.045,-.050,.007),iliacPoint(1.073,-.018,.007),iliacPoint(1.065,.025,.007),iliacPoint(1.010,.060,.007)],
    [[.145,.928,-.025],[.153,.923,-.012],[.155,.916,.004],[.149,.908,.020]],.019,
    {name:'gluteus-medius',M:[S(129,.984,.010),S(110,.995,.012),S(90,.987,.012),S(72,.972,.008)],
      wrap:false,dyn:{ref:'root',ins:'hip',md:true,m:.3,ball:.065,stableSide:true},nu:16,nv:20,t0:.035,t1:.20,ax:[.095,0]})],
@@ -1032,7 +1041,7 @@ const SHAPES={
  // Four distinct quadriceps heads converge above/on the patella. The vasti
  // originate on the femur; only rectus has a pelvic origin. Do not pull their
  // patellar attachments onto the tibia when the knee flexes.
- rf:[tu([[.116,.947,.064],[.105,.85,.094],[.099,.73,.100],[.096,.61,.084],[.095,.54,.060]],.032,.024,
+ rf:[tu([PELVIC_LANDMARKS.aiis,[.105,.85,.094],[.099,.73,.100],[.096,.61,.084],[.095,.54,.060]],.032,.024,
    {...LEG,name:'rectus-femoris',nv:26,t0:.13,t1:.22,tau:.25,pathStops:[[0,'root'],[.22,'hip'],[1,'hip']]})],
  vl:[tu([[.15,.905,.002],[.163,.82,.028],[.159,.70,.039],[.140,.60,.048],[.112,.54,.054]],.050,.038,
    {...LEG,name:'vastus-lateralis',nv:26,t0:.05,t1:.17,stops:[[0,'hip']]})],
@@ -1040,7 +1049,7 @@ const SHAPES={
    {...LEG,name:'vastus-medialis',nv:26,g:1.65,t0:.06,t1:.09,stops:[[0,'hip']]})],
  vi:[tu([[.105,.872,.041],[.102,.78,.054],[.098,.67,.058],[.096,.59,.055],[.095,.54,.049]],.047,.027,
    {...LEG,name:'vastus-intermedius',nv:26,t0:.04,t1:.19,stops:[[0,'hip']]})],
- sartorius:[tu([S(56,.99,.004),[.1,.88,.096],[.052,.75,.092],[.022,.62,.05],[.036,.52,.002],[.06,.46,.02]],.017,.011,{...LEG,tau:.55,nv:24,stops:[[0,'root'],[.12,'hip'],[.85,'hip'],[1,'knee']]})],
+ sartorius:[tu([PELVIC_LANDMARKS.asis,[.1,.88,.096],[.052,.75,.092],[.022,.62,.05],[.036,.52,.002],[.06,.46,.02]],.017,.011,{...LEG,tau:.55,nv:24,stops:[[0,'root'],[.12,'hip'],[.85,'hip'],[1,'knee']]})],
  // Adductors are layered fans ending along the femur, not parallel cords
  // all running to the knee. Gracilis alone continues to the pes anserinus.
  add:[
@@ -1170,9 +1179,9 @@ function applyPose(p,side){
     // Approximate posterior axial rotation during elevation (up to ~29 degrees).
     clavicleTwist.setFromAxisAngle(clavicleAxis,-angle*.5);
     clavicleRotation.multiply(clavicleTwist);
-    const on=(side!=='L'||s===1)?1:0;
+    const on=(!side||side===S)?1:0;
     const hip=seg['hip'+S];
-    hip.rotation.set(-(a+T)-on*rad(p.hipFlex),0,on*s*rad(p.hipAbd));
+    hip.rotation.set(...hipRotation(p,s,!!on));
     seg['knee'+S].rotation.x=(a+b)+on*rad(p.knee);
     seg['ankle'+S].rotation.x=-b+on*rad(p.ankle);
   }

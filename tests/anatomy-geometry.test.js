@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { Vector3 } from 'three'
 import { ACTIONS } from '../src/data/anatomy.js'
 import { actionPose, createAnatomyModel, POSE_KEYS } from '../src/lib/anatomy-model.js'
+import { PELVIS } from '../src/lib/pelvis.js'
 
 /*
  * Regression guard for "a joint ball pokes out through the muscles while an action plays".
@@ -14,7 +15,7 @@ import { actionPose, createAnatomyModel, POSE_KEYS } from '../src/lib/anatomy-mo
  *
  * The elbow is deliberately not listed: its ball is the olecranon, which is exposed at rest too.
  */
-const JOINT_BALLS = [['uarm', 0.033], ['hip', 0.058], ['knee', 0.044]]
+const JOINT_BALLS = [['uarm', 0.033], ['hip', PELVIS.headRadius], ['knee', 0.044]]
 const SIDES = ['L', 'R']
 const DIRECTIONS = Array.from({ length: 96 }, (_, i) => {
   const y = 1 - 2 * (i + 0.5) / 96, angle = (i + 0.5) * Math.PI * (3 - Math.sqrt(5))
