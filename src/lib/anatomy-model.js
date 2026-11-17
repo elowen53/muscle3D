@@ -242,11 +242,17 @@ function buildSheet(d){
 function buildTube(d){
   const nv=d.bone?(d.nv||16):Math.ceil((d.nv||16)*1.5),na=d.bone?10:24,ax=d.ax||[0,0],t0=d.t0??.1,t1=d.t1??.1,tau=d.tau??.24,g=d.g||1,R={b:[],o:[],tend:[],v:[],uv:[],idx:[],seam:na};
   const pointAt=v=>d.path?d.path(v):crv(d.P,v);
+  let previousT,previousN;
   for(let j=0;j<=nv;j++){
     const v=j/nv,c=pointAt(v);if(d.ball)wrapBall(c,d.ball,d.ball.E[0]);const c1=pointAt(Math.min(1,v+.01)),c0=pointAt(Math.max(0,v-.01));
     const T=nrm([c1[0]-c0[0],c1[1]-c0[1],c1[2]-c0[2]]);
     let Rr=d.frameNormal||[c[0]-ax[0],0,c[2]-ax[1]];if(Math.hypot(...Rr)<1e-5)Rr=[0,0,1];Rr=nrm(Rr);
-    const k=dot(Rr,T),Nn=nrm([Rr[0]-k*T[0],Rr[1]-k*T[1],Rr[2]-k*T[2]]),B=crs(T,Nn);
+    const k=dot(Rr,T);let Nn=nrm([Rr[0]-k*T[0],Rr[1]-k*T[1],Rr[2]-k*T[2]]);
+    if(d.transportFrame&&previousT){
+      const turn=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(...previousT),new THREE.Vector3(...T));
+      Nn=new THREE.Vector3(...previousN).applyQuaternion(turn).toArray();
+    }
+    previousT=T;previousN=Nn;const B=crs(T,Nn);
     const vv=clamp((v-t0)/(1-t0-t1)),bell=Math.pow(Math.sin(Math.PI*Math.pow(vv,g)),.8)||0;
     const s=(tau+(1-tau)*bell)*Math.min(1,.35+v/.04,.35+(1-v)/.04),tend=d.bone?0:d.tendon?1:1-sm(bell*2.4);
     for(let a=0;a<=na;a++){const al=2*Math.PI*a/na,ca=Math.cos(al),sa=Math.sin(al),dd=(sa>=0?d.d:d.d*.55)*s*sa,ww=d.w*s*ca;
@@ -318,6 +324,32 @@ function rebuild(P){
   const fill=R=>{for(let i=0,j=0;i<P.n;i++,j+=3){
     P.b[j]=R.b[j]*s;P.b[j+1]=R.b[j+1];P.b[j+2]=R.b[j+2];P.o[j]=R.o[j]*s;P.o[j+1]=R.o[j+1];P.o[j+2]=R.o[j+2];
     const [A,B,w]=wAt(P.st,R.v[i],R.b[j+1]);P.pr[i]=P.pairOf(A,B);P.w[i]=w;}};
+  if(d.pathStops){
+    // Deform the centreline, then rebuild cross sections with a transported
+    // frame. Vertex-wise skinning pinches long biarticular tendons at the knee.
+    const inverse=SM.root.clone().invert();
+    const path=d.P.map((p,i)=>{
+      const [A,B,w]=wAt(d.pathStops,i/(d.P.length-1),p[1]),a=sd(A),b=sd(B);
+      const rest=new THREE.Vector3(p[0]*s,p[1],p[2]);
+      const start=rest.clone().sub(piv[a]).applyMatrix4(SM[a]);
+      const end=rest.clone().sub(piv[b]).applyMatrix4(SM[b]);
+      const point=start.lerp(end,w).applyMatrix4(inverse).add(piv.root);
+      return[point.x*s,point.y,point.z];
+    });
+    const length=path.slice(1).reduce((sum,p,i)=>sum+Math.hypot(...p.map((v,k)=>v-path[i][k])),0);
+    const restLength=d.P.slice(1).reduce((sum,p,i)=>sum+Math.hypot(...p.map((v,k)=>v-d.P[i][k])),0);
+    const scale=clamp(Math.sqrt(restLength/length),.8,1.25);
+    let wrappedPath;
+    if(d.pathHipWrap){
+      const centre=[piv.hipL.x,piv.hipL.y,piv.hipL.z];
+      wrappedPath=v=>{
+        const point=crv(path,v),weight=sm(v/.07)*(1-sm((v-.28)/.12));
+        const outside=liftOut(point,{c:centre},[-1,0,0],.082);
+        return point.map((x,k)=>x+(outside[k]-x)*weight);
+      };
+    }
+    fill(buildTube({...d,P:path,path:wrappedPath,w:d.w*scale,d:d.d*scale,transportFrame:true}));return;
+  }
   /* 肩胛骨当前相对胸廓的上回旋角与上提量（取自肩带骨段） */
   const G=seg[sd('girdle')],ang=Math.abs(G.rotation.z),lift=G.position.y-(piv.girdleL.y-piv.thorax.y),shiftX=G.position.x*s-SCAP_X;
   const scapNow=p=>scapAt(p,ang,lift,shiftX);
@@ -361,6 +393,20 @@ function rebuild(P){
         return[(movedO[0]+n[0])/2+_p.x*s,(movedO[1]+n[1])/2+_p.y,(movedO[2]+n[2])/2+_p.z];});
     }else if(d.M&&dy.m)M2=d.M.map(part);
     let path;
+    if(dy.sphericalFan){
+      // Keep the broad adductor fan on the medial side of the hip during
+      // deep flexion; a straight ruled surface can turn inside out there.
+      const centre=new THREE.Vector3(c.x*s,c.y,c.z),rotation=new THREE.Quaternion(),point=new THREE.Vector3();
+      const flexion=2*Math.atan2(Math.abs(_q.x),Math.abs(_q.w))/rad(1),wrap=sm((flexion-70)/40);
+      path=(u,v)=>{
+        const origin=crv(O2,u),insertion=crv(I2,u);
+        const start=new THREE.Vector3(...origin).sub(centre),end=new THREE.Vector3(...insertion).sub(centre);
+        const a=start.length(),b=end.length();start.normalize();end.normalize();
+        rotation.identity().slerp(new THREE.Quaternion().setFromUnitVectors(start,end),v);
+        const arc=point.copy(start).applyQuaternion(rotation).multiplyScalar(a+(b-a)*v).add(centre).toArray();
+        return arc.map((x,k)=>(origin[k]+(insertion[k]-origin[k])*v)*(1-wrap)+x*wrap);
+      };
+    }
     if(loftRotation){
       // Rotate the fan's transverse spread instead of linearly mixing opposing
       // origin/insertion edges, which collapses the clavicular sheet near 90°.
@@ -468,7 +514,7 @@ scapBone({t:'t',P:[[.146,1.434,-.032],[.159,1.432,-.019],[.168,1.431,-.008]],w:.
 scapBone({t:'t',P:[[.152,1.464,-.018],[.156,1.474,.006],[.166,1.461,.032]],w:.008,d:.008,tau:1,ax:[.1,0]});                                  /* 喙突 */
 
 /* ---------- 各肌肉的形状（左侧，自动镜像到右侧） ---------- */
-const sh=(O,I,T,o)=>({t:'s',O,I,T,...o}), tu=(P,w,d,o)=>({t:'t',P,w,d,...o});
+const sh=(O,I,T,o)=>({t:'s',O,I,T,...o}), tu=(P,w,d,o)=>({t:'t',P,w,d,...o,...(o?.pathStops?{dyn:{ref:'root',ins:'hip'}}:{})});
 const TH_ARM=[[0,'thorax'],[.7,'thorax'],[1,'uarm']],DELT=[[0,'girdle'],[.2,'girdle'],[.75,'uarm'],[1,'uarm']],TT=[[0,'T'],[1,'T']];
 const HEAD=.043,ARMD={ref:'thorax',ins:'uarm'},ARMB={...ARMD,ball:HEAD},CUFF={...ARMB,org:'scap'},ONSCAP={ref:'thorax',ins:'scap'},ARM={ax:[.2,0]},LEG={ax:[.095,0]};
 const SHAPES={
@@ -602,17 +648,53 @@ const SHAPES={
    {name:'gluteus-medius',M:[S(129,.984,.010),S(110,.995,.012),S(90,.987,.012),S(72,.972,.008)],
      wrap:false,dyn:{ref:'root',ins:'hip',md:true,m:.3,ball:.065,stableSide:true},nu:16,nv:20,t0:.035,t1:.20,ax:[.095,0]})],
  tfl:[tu([S(64,.995,.004),[.155,.93,.05],[.196,.85,.03],[.214,.72,.014],[.206,.6,.018],[.172,.5,.014],[.15,.465,.012]],.026,.012,{...LEG,t0:.01,t1:.7,tau:.5,nv:24,stops:[[0,'root'],[.1,'root'],[.25,'hip'],[.93,'hip'],[1,'knee']]})],
- rf:[tu([[.11,.94,.06],[.1,.82,.078],[.097,.68,.08],[.095,.57,.066],[.095,.525,.056]],.042,.03,{...LEG,t1:.2,stops:[[0,'root'],[.1,'hip'],[1,'hip']]})],
- vl:[tu([[.15,.9,0],[.16,.8,.03],[.158,.68,.042],[.138,.58,.05],[.112,.53,.052]],.05,.036,{...LEG,t1:.12,stops:[[0,'hip'],[.9,'hip'],[1,'knee']]})],
- vm:[tu([[.07,.78,.03],[.058,.68,.05],[.055,.6,.058],[.07,.545,.056],[.085,.52,.054]],.04,.032,{...LEG,g:1.5,t1:.06,stops:[[0,'hip'],[.9,'hip'],[1,'knee']]})],
- vi:[tu([[.1,.86,.04],[.1,.72,.058],[.098,.58,.054],[.095,.53,.052]],.036,.02,{...LEG,stops:[[0,'hip']]})],
+ // Four distinct quadriceps heads converge above/on the patella. The vasti
+ // originate on the femur; only rectus has a pelvic origin. Do not pull their
+ // patellar attachments onto the tibia when the knee flexes.
+ rf:[tu([[.116,.947,.064],[.105,.85,.094],[.099,.73,.100],[.096,.61,.084],[.095,.54,.060]],.032,.024,
+   {...LEG,name:'rectus-femoris',nv:26,t0:.13,t1:.22,tau:.25,pathStops:[[0,'root'],[.22,'hip'],[1,'hip']]})],
+ vl:[tu([[.15,.905,.002],[.163,.82,.028],[.159,.70,.039],[.140,.60,.048],[.112,.54,.054]],.050,.038,
+   {...LEG,name:'vastus-lateralis',nv:26,t0:.05,t1:.17,stops:[[0,'hip']]})],
+ vm:[tu([[.074,.875,.020],[.055,.78,.033],[.044,.67,.049],[.052,.59,.063],[.077,.535,.056]],.039,.032,
+   {...LEG,name:'vastus-medialis',nv:26,g:1.65,t0:.06,t1:.09,stops:[[0,'hip']]})],
+ vi:[tu([[.105,.872,.041],[.102,.78,.054],[.098,.67,.058],[.096,.59,.055],[.095,.54,.049]],.047,.027,
+   {...LEG,name:'vastus-intermedius',nv:26,t0:.04,t1:.19,stops:[[0,'hip']]})],
  sartorius:[tu([S(56,.99,.004),[.1,.88,.096],[.052,.75,.092],[.022,.62,.05],[.036,.52,.002],[.06,.46,.02]],.017,.011,{...LEG,tau:.55,nv:24,stops:[[0,'root'],[.12,'hip'],[.85,'hip'],[1,'knee']]})],
- add:[tu([[.02,.9,.05],[.045,.82,.06],[.07,.72,.035],[.08,.66,.01]],.038,.026,{...LEG,stops:[[0,'root'],[.12,'hip'],[1,'hip']]}),
-   tu([[.03,.875,-.03],[.04,.78,-.02],[.05,.65,-.01],[.062,.54,0]],.05,.042,{...LEG,t1:.2,stops:[[0,'root'],[.12,'hip'],[1,'hip']]}),
-   tu([[.012,.885,.02],[.022,.75,.01],[.035,.6,-.005],[.05,.5,-.015],[.062,.46,.012]],.018,.014,{...LEG,tau:.4,stops:[[0,'root'],[.1,'hip'],[.85,'hip'],[1,'knee']]})],
- bf:[tu([[.07,.88,-.055],[.105,.78,-.068],[.125,.66,-.064],[.14,.56,-.048],[.148,.47,-.02]],.042,.032,{...LEG,t1:.2,stops:[[0,'root'],[.08,'hip'],[.88,'hip'],[1,'knee']]})],
- semi:[tu([[.062,.88,-.058],[.07,.78,-.072],[.068,.66,-.07],[.055,.56,-.052],[.055,.47,-.01]],.036,.03,{...LEG,t1:.3,stops:[[0,'root'],[.08,'hip'],[.88,'hip'],[1,'knee']]}),
-   tu([[.058,.87,-.05],[.045,.76,-.056],[.04,.64,-.056],[.045,.54,-.042],[.05,.49,-.03]],.036,.026,{...LEG,stops:[[0,'root'],[.08,'hip'],[.9,'hip'],[1,'knee']]})],
+ // Adductors are layered fans ending along the femur, not parallel cords
+ // all running to the knee. Gracilis alone continues to the pes anserinus.
+ add:[
+   sh([[.020,.908,.044],[.023,.901,.046],[.027,.893,.043]],
+     [[.068,.775,-.032],[.064,.717,-.034],[.062,.655,-.030]],.018,
+     {name:'adductor-longus',wrap:false,oriented:true,nu:16,nv:22,
+       mod:()=>({h:1,t:0,posteriorH:.1}),
+       M:[[.037,.846,.049],[.028,.805,.036],[.027,.759,.018]],dyn:{ref:'root',ins:'hip',md:true,m:.35},t0:.12,t1:.15}),
+   sh([[.025,.900,.025],[.028,.885,.017],[.031,.870,.008]],
+     [[.073,.845,-.025],[.069,.808,-.030],[.067,.765,-.034]],.011,
+     {name:'adductor-brevis',wrap:false,oriented:true,nu:12,nv:18,dyn:{ref:'root',ins:'hip'},t0:.08,t1:.12,mod:()=>({h:1,t:0,posteriorH:.1})}),
+   sh([[.028,.905,.015],[.030,.895,.003],[.032,.884,-.010],[.034,.873,-.022]],
+     [[.080,.845,-.043],[.073,.748,-.043],[.066,.650,-.033],[.060,.575,-.022]],.026,
+     {name:'adductor-magnus',wrap:false,oriented:true,nu:18,nv:24,
+       mod:()=>({h:1,t:0,posteriorH:.1}),
+       dyn:{ref:'root',ins:'hip',sphericalFan:true},t0:.05,t1:.18}),
+   tu([[.063,.880,-.060],[.047,.80,-.048],[.038,.69,-.043],[.047,.59,-.030],[.057,.535,-.016]],.026,.021,
+     {...LEG,name:'adductor-magnus-hamstring',nv:26,t0:.10,t1:.24,pathStops:[[0,'root'],[.25,'hip'],[1,'hip']]}),
+   sh([[.026,.918,.043],[.043,.918,.043],[.060,.918,.043]],
+     [[.076,.811,-.030],[.075,.832,-.025],[.074,.853,-.018]],.010,
+     {name:'pectineus',wrap:false,oriented:true,nu:10,nv:16,dyn:{ref:'root',ins:'hip'},t0:.06,t1:.12,mod:()=>({h:1,t:0,posteriorH:.1})}),
+   tu([[.017,.889,.025],[.018,.79,.015],[.022,.66,.005],[.035,.55,-.012],[.051,.485,-.005],[.061,.452,.018]],.012,.010,
+     {...LEG,name:'gracilis',nv:28,tau:.25,t1:.35,pathStops:[[0,'root'],[.18,'hip'],[.78,'hip'],[1,'knee']]})],
+ // Long biceps and semitendinosus share an ischial region under maximus;
+ // short biceps starts on the femur. Preserve separate lateral/medial tendons.
+ bf:[
+   tu([[.064,.881,-.064],[.101,.80,-.077],[.123,.70,-.078],[.137,.59,-.060],[.146,.475,-.020]],.031,.029,
+     {...LEG,name:'biceps-femoris-long',nv:28,t0:.12,t1:.28,pathHipWrap:true,pathStops:[[0,'root'],[.25,'hip'],[.82,'hip'],[1,'knee']]}),
+   tu([[.127,.76,-.035],[.141,.695,-.043],[.146,.61,-.044],[.146,.545,-.045],[.146,.475,-.020]],.023,.018,
+     {...LEG,name:'biceps-femoris-short',nv:26,t0:.07,t1:.35,tau:.16,pathStops:[[0,'hip'],[.75,'hip'],[1,'knee']]})],
+ semi:[
+   tu([[.061,.881,-.065],[.070,.80,-.087],[.066,.695,-.090],[.047,.59,-.063],[.041,.52,-.036],[.061,.450,.020]],.025,.024,
+     {...LEG,name:'semitendinosus',nv:30,t0:.10,t1:.40,tau:.16,pathHipWrap:true,pathStops:[[0,'root'],[.24,'hip'],[.8,'hip'],[1,'knee']]}),
+   tu([[.072,.889,-.059],[.058,.80,-.052],[.045,.68,-.057],[.050,.58,-.052],[.063,.489,-.034]],.033,.023,
+     {...LEG,name:'semimembranosus',nv:28,g:1.4,t0:.23,t1:.16,pathHipWrap:true,pathStops:[[0,'root'],[.25,'hip'],[.84,'hip'],[1,'knee']]})],
  gastro:[tu([[.075,.535,-.04],[.066,.44,-.056],[.069,.36,-.057],[.085,.28,-.046],[.095,.18,-.04],[.095,.05,-.045]],.04,.03,{...LEG,t1:.5,nv:22,stops:[[0,'hip'],[.1,'knee'],[.92,'knee'],[1,'ankle']]}),
    tu([[.118,.535,-.04],[.128,.45,-.053],[.125,.38,-.054],[.108,.3,-.046],[.097,.2,-.04]],.036,.028,{...LEG,t1:.3,stops:[[0,'hip'],[.14,'knee'],[1,'knee']]})],
  soleus:[tu([[.105,.45,-.02],[.098,.36,-.028],[.095,.27,-.036],[.095,.17,-.036]],.052,.022,{...LEG,t1:.2,stops:[[0,'knee']]})],
