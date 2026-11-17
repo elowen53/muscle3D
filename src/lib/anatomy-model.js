@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { MUSCLES as muscleData } from '../data/anatomy.js';
-import { smoothMuscleSeam } from './muscle-surface.js';
+import { smoothMuscleSeam, updateDeformedNormals } from './muscle-surface.js';
 import { buildClavicle, buildManubrium, claviclePoint, CLAVICLE_SC, CLAVICLE_AC, ACROMION_CONTACT } from './clavicle.js';
 import { buildArmBones, CARPALS, ARM_INSERTIONS } from './arm-bones.js';
 
@@ -183,7 +183,7 @@ ell(['ankle',.095,.04,.055,.04,.036,.09]);ell(['ankle',.095,.022,.14,.044,.022,.
    各占多少权重。关节转动时，跨关节的肌肉随起止点被拉长或缩短，
    并按“体积近似不变”改变肌腹厚度。
    ============================================================ */
-const parts=[];
+const parts=[],shapeTwins=new WeakMap();
 const TSEG=y=>y>1.22?'thorax':y>1.02?'lumbar':'root';
 function torsoW(y){
   if(y<.98)return['root','root',0]; if(y<1.06)return['root','lumbar',sm((y-.98)/.08)];
@@ -199,17 +199,31 @@ function wAt(st,v,y){
 }
 
 /* 片状 / 扇形肌：起点边 O → 止点边 I（可选中间边 M 让纤维呈弧形），沿表面铺开并带厚度 */
+const sheetColumns=new WeakMap();
 function sheetPoint(d,u,v){
-    const O=crv(d.O,clamp(u)),I=crv(d.I,clamp(u)),M=d.M&&crv(d.M,clamp(u)),p=[0,0,0];
-    const path=d.path&&d.path(clamp(u),v);
-    for(let k=0;k<3;k++)p[k]=path?path[k]:M?2*(v-.5)*(v-1)*O[k]-4*v*(v-1)*M[k]+2*v*(v-.5)*I[k]:O[k]+(I[k]-O[k])*v;
+    u=clamp(u);
+    const p=d.path?d.path(u,v):[0,0,0];
+    if(d.wrappedPath)return p;
+    let columns=sheetColumns.get(d);if(!columns){columns=new Map();sheetColumns.set(d,columns);}
+    if(!columns.has(u))columns.set(u,{
+      O:!d.path&&crv(d.O,u),I:!d.path&&crv(d.I,u),M:!d.path&&d.M&&crv(d.M,u),
+      D:d.ball?.D&&crv(d.ball.D,u),V:d.ball?.D&&crv(d.ball.V,u)[0],E:d.ball&&nrm(crv(d.ball.E,u)),
+    });
+    const column=columns.get(u);
+    if(!d.path){
+      const {O,I,M}=column;
+      for(let k=0;k<3;k++)p[k]=M?2*(v-.5)*(v-1)*O[k]-4*v*(v-1)*M[k]+2*v*(v-.5)*I[k]:O[k]+(I[k]-O[k])*v;
+    }
     if(!d.wrappedPath&&d.ball&&d.ball.D){   // 绕关节球：整条肌束先朝同一侧平滑弯出（两端附着点不动）
-      const D=crv(d.ball.D,clamp(u)),t=(v-crv(d.ball.V,clamp(u))[0])/.22,g=Math.exp(-t*t)*sm(v/.06)*sm((1-v)/.06);
+      const D=column.D,t=(v-column.V)/.22,g=Math.exp(-t*t)*sm(v/.06)*sm((1-v)/.06);
       p[0]+=D[0]*g;p[1]+=D[1]*g;p[2]+=D[2]*g;}
-    if(!d.wrappedPath){if(d.wrap!==false)wrapPt(p,.003);if(d.ball)wrapBall(p,d.ball,nrm(crv(d.ball.E,clamp(u))));}return p;
+    if(d.wrap!==false)wrapPt(p,.003);if(d.ball)wrapBall(p,d.ball,column.E);return p;
 }
-function buildSheet(d){
-  const nu=Math.ceil((d.nu||10)*1.5),nv=Math.ceil((d.nv||12)*1.5),ax=d.ax||[0,0],t0=d.t0??.08,t1=d.t1??.08,G=[],R={b:[],o:[],tend:[],v:[],uv:[],idx:[]};
+function surfaceBuffer(n,topology=false){
+  return {b:new Float64Array(3*n),o:new Float64Array(3*n),tend:new Float64Array(n),v:new Float64Array(n),uv:topology?new Float64Array(2*n):null,idx:topology?[]:null};
+}
+function buildSheet(d,buffer){
+  const nu=Math.ceil((d.nu||10)*1.5),nv=Math.ceil((d.nv||12)*1.5),ax=d.ax||[0,0],t0=d.t0??.08,t1=d.t1??.08,G=[],R=buffer||surfaceBuffer(2*(nu+1)*(nv+1),true);
   // Put a vertex row exactly on each sliding junction. Otherwise a triangle
   // straddles tendon and belly and its chord makes the measured tendon stretch.
   const materialV=j=>{
@@ -225,7 +239,7 @@ function buildSheet(d){
     const u=surfaceU(i/nu);
     for(let j=0;j<=nv;j++)G.push(pointAt(u,materialV(j)));
   }
-  const id=(i,j)=>i*(nv+1)+j,N=(nu+1)*(nv+1),top=[],bot=[];
+  const id=(i,j)=>i*(nv+1)+j,N=(nu+1)*(nv+1);
   for(let i=0;i<=nu;i++)for(let j=0;j<=nv;j++){
     const u=i/nu,v=materialV(j),p=G[id(i,j)];
     const sharedEdge=d.range&&(i===0||i===nu);
@@ -250,23 +264,29 @@ function buildSheet(d){
     const h=d.T*Math.pow(Math.sin(Math.PI*crossU),.5)*Math.pow(Math.min(1,v/.1,(1-v)/(d.insertionFade??.1)),.6)*(1-.5*tend)*hm;
     const backH=backHm===undefined?h:d.T*Math.pow(Math.sin(Math.PI*crossU),.5)*Math.pow(Math.min(1,v/.1,(1-v)/(d.insertionFade??.1)),.6)*(1-.5*backTend)*backHm;
     if(backHm===undefined)backTend=tend;
-    top.push({p,o:[n[0]*h,n[1]*h,n[2]*h],tend,v,u});bot.push({p,o:[-n[0]*backH*.3,-n[1]*backH*.3,-n[2]*backH*.3],tend:backTend,v,u});
+    const top=id(i,j),bot=N+top;
+    for(let k=0;k<3;k++){
+      R.b[3*top+k]=R.b[3*bot+k]=p[k];
+      R.o[3*top+k]=n[k]*h;R.o[3*bot+k]=-n[k]*backH*.3;
+    }
+    R.tend[top]=tend;R.tend[bot]=backTend;R.v[top]=R.v[bot]=v;
+    if(R.uv){R.uv[2*top]=R.uv[2*bot]=u*(d.rep||.5);R.uv[2*top+1]=R.uv[2*bot+1]=v;}
   }
   if(d.ball){   // 厚度方向在腋下可能朝向关节球：加厚后的内外两层同样不得进入球内
     const c=d.ball.c,Rb=d.ball.r-.004;
-    for(const q of top.concat(bot)){
-      const x=q.p[0]+q.o[0]-c[0],y=q.p[1]+q.o[1]-c[1],z=q.p[2]+q.o[2]-c[2],r=Math.hypot(x,y,z);
-      if(r<Rb&&r>1e-6){const k=Rb/r;q.o=[c[0]+x*k-q.p[0],c[1]+y*k-q.p[1],c[2]+z*k-q.p[2]];}
+    for(let j=0;j<R.b.length;j+=3){
+      const x=R.b[j]+R.o[j]-c[0],y=R.b[j+1]+R.o[j+1]-c[1],z=R.b[j+2]+R.o[j+2]-c[2],r=Math.hypot(x,y,z);
+      if(r<Rb&&r>1e-6){const k=Rb/r;R.o[j]=c[0]+x*k-R.b[j];R.o[j+1]=c[1]+y*k-R.b[j+1];R.o[j+2]=c[2]+z*k-R.b[j+2];}
     }
   }
-  for(const q of top.concat(bot)){R.b.push(...q.p);R.o.push(...q.o);R.tend.push(q.tend);R.v.push(q.v);R.uv.push(q.u*(d.rep||.5),q.v);}
-  for(let i=0;i<nu;i++)for(let j=0;j<nv;j++){const a=id(i,j),b=id(i+1,j),c=id(i+1,j+1),e=id(i,j+1);
+  if(R.idx)for(let i=0;i<nu;i++)for(let j=0;j<nv;j++){const a=id(i,j),b=id(i+1,j),c=id(i+1,j+1),e=id(i,j+1);
     R.idx.push(a,b,c,a,c,e,N+a,N+c,N+b,N+a,N+e,N+c);}
   R.e0=crv(d.O,.5);R.e1=crv(d.I,.5);return R;
 }
 /* 梭形肌：沿路径 P 的管状肌腹，两端收细为肌腱 */
-function buildTube(d){
-  const nv=d.bone?(d.nv||16):Math.ceil((d.nv||16)*1.5),na=d.bone?10:24,ax=d.ax||[0,0],t0=d.t0??.1,t1=d.t1??.1,tau=d.tau??.24,g=d.g||1,R={b:[],o:[],tend:[],v:[],uv:[],idx:[],seam:na};
+function buildTube(d,buffer){
+  const nv=d.bone?(d.nv||16):Math.ceil((d.nv||16)*1.5),na=d.bone?10:24,ax=d.ax||[0,0],t0=d.t0??.1,t1=d.t1??.1,tau=d.tau??.24,g=d.g||1,R=buffer||surfaceBuffer((nv+1)*(na+1),true);
+  R.seam=na;
   const pointAt=v=>d.path?d.path(v):crv(d.P,v);
   let previousT,previousN;
   for(let j=0;j<=nv;j++){
@@ -282,9 +302,12 @@ function buildTube(d){
     const vv=clamp((v-t0)/(1-t0-t1)),bell=Math.pow(Math.sin(Math.PI*Math.pow(vv,g)),.8)||0;
     const s=(tau+(1-tau)*bell)*Math.min(1,.35+v/.04,.35+(1-v)/.04),tend=d.bone?0:d.tendon?1:1-sm(bell*2.4);
     for(let a=0;a<=na;a++){const al=2*Math.PI*a/na,ca=Math.cos(al),sa=Math.sin(al),dd=(sa>=0?d.d:d.d*.55)*s*sa,ww=d.w*s*ca;
-      R.b.push(...c);R.o.push(B[0]*ww+Nn[0]*dd,B[1]*ww+Nn[1]*dd,B[2]*ww+Nn[2]*dd);R.tend.push(tend);R.v.push(v);R.uv.push(d.bone?a/na*.25:a/na,v);}
+      const i=j*(na+1)+a,k=3*i;
+      R.b[k]=c[0];R.b[k+1]=c[1];R.b[k+2]=c[2];
+      R.o[k]=B[0]*ww+Nn[0]*dd;R.o[k+1]=B[1]*ww+Nn[1]*dd;R.o[k+2]=B[2]*ww+Nn[2]*dd;
+      R.tend[i]=tend;R.v[i]=v;if(R.uv){R.uv[2*i]=d.bone?a/na*.25:a/na;R.uv[2*i+1]=v;}}
   }
-  for(let j=0;j<nv;j++)for(let a=0;a<na;a++){const p=j*(na+1)+a,q=p+na+1;R.idx.push(p,q,p+1,p+1,q,q+1);}
+  if(R.idx)for(let j=0;j<nv;j++)for(let a=0;a<na;a++){const p=j*(na+1)+a,q=p+na+1;R.idx.push(p,q,p+1,p+1,q,q+1);}
   R.e0=d.P[0];R.e1=d.P[d.P.length-1];return R;
 }
 /* 躯干与颈部的底层曲面 */
@@ -308,7 +331,8 @@ function inst(R,d,s,mat,m){
   P.d=d;P.s=s;P.st=st;P.pairOf=pairOf;if(d.dyn){P.Lr=P.L0;P.L0=0;}
   const geo=new THREE.BufferGeometry();
   P.seam=R.seam;P.seamCount=R.seamCount;
-  geo.setAttribute('position',new THREE.BufferAttribute(P.pos,3));
+  geo.setAttribute('position',new THREE.BufferAttribute(P.pos,3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('normal',new THREE.BufferAttribute(new Float32Array(3*n),3).setUsage(THREE.DynamicDrawUsage));
   geo.setAttribute('uv',new THREE.BufferAttribute(new Float32Array(R.uv),2));
   if(m){
     P.col=new Float32Array(3*n);P.shade=new Float32Array(n);P.seam=R.seam;
@@ -324,7 +348,28 @@ function inst(R,d,s,mat,m){
   const mesh=new THREE.Mesh(geo,mat);mesh.frustumCulled=false;mesh.castShadow=true;mesh.receiveShadow=true;
   if(d.name)mesh.name=d.name+(d.mid?'':s>0?'L':'R');
   if(m){mesh.userData.mid=m.id;m.meshes.push(mesh);m.parts.push(P);}
-  P.geo=geo;P.m=m;body.add(mesh);pickables.push(mesh);parts.push(P);
+  P.geo=geo;P.m=m;P.mesh=mesh;P.lastSkin=-1;
+  // Dynamic surfaces change in their reference segment's coordinate system.
+  // Track only the bones used by that surface, independently of world movement.
+  if(d.dyn){
+    P.twin=shapeTwins.get(d);if(P.twin)P.twin.twin=P;shapeTwins.set(d,P);
+    const dy=d.dyn,names=new Set();
+    const add=name=>{if(name==='T'){names.add('root');names.add('lumbar');names.add('thorax');}else if(name)names.add(rs(name));};
+    P.shapeRef=rs(dy.ref);
+    if(d.pathStops){
+      for(const [,name] of d.pathStops)add(name);
+      if(d.pathExtensorWrap){add(d.pathExtensorWrap.joint);add(d.pathExtensorWrap.parent);add(d.pathExtensorWrap.ball?.origin);}
+      if(d.pathFlexorBow)add(d.pathProximalFlexor?'elbow':'uarm');
+      if(d.pathShoulderWrap){add('uarm');add('girdle');}
+    }else{
+      if(dy.ins!=='scap')add(dy.ins);
+      if(dy.scap||dy.clavicle||dy.ins==='scap'||dy.org==='scap'||dy.clavOrigins||dy.clavInsertions)add('girdle');
+      if(dy.clavOrigins||dy.clavInsertions)add('thorax');
+    }
+    P.shapeSources=[...names].map(name=>({name,matrix:new THREE.Matrix4()}));
+    P.shapeReady=false;
+  }
+  body.add(mesh);pickables.push(mesh);parts.push(P);
 }
 function makePart(d,mat,m){
   const R=d.geometry||(d.t==='s'?buildSheet(d):d.t==='torso'?buildTorso(d):buildTube(d));
@@ -332,7 +377,41 @@ function makePart(d,mat,m){
 }
 
 /* 每帧：把所有蒙皮部件变换到当前姿态 */
-const SQ={},SM={},_v=new THREE.Vector3(),_e=new Float64Array(6);
+const SQ={},SM={},previousMatrices={},inverseMatrices={},changedAt={};
+let skinVersion=0;
+const _v=new THREE.Vector3(),_e=new Float64Array(6),relativeMatrix=new THREE.Matrix4();
+const matrixChanged=(a,b)=>a.elements.some((value,i)=>Math.abs(value-b.elements[i])>1e-12);
+function shapeChanged(P){
+  let changed=!P.shapeReady;
+  for(const source of P.shapeSources){
+    relativeMatrix.multiplyMatrices(inverseMatrices[P.shapeRef],SM[source.name]);
+    if(matrixChanged(relativeMatrix,source.matrix)){source.matrix.copy(relativeMatrix);changed=true;}
+  }
+  P.shapeReady=true;
+  return changed;
+}
+function canMirrorShape(P){
+  const twin=P.twin;
+  if(!twin?.shapeReady)return false;
+  // Reflection is valid only when every input bone has the same relative pose.
+  // A one-sided leg action must keep its own independently generated surface.
+  return P.shapeSources.every((source,j)=>source.matrix.elements.every((value,i)=>{
+    const reflection=(i%4===0)!==(Math.floor(i/4)===0)?-1:1;
+    return Math.abs(value-reflection*twin.shapeSources[j].matrix.elements[i])<1e-12;
+  }));
+}
+function mirrorShape(P){
+  const twin=P.twin;
+  for(let j=0;j<P.b.length;j+=3){
+    P.b[j]=-twin.b[j];P.b[j+1]=twin.b[j+1];P.b[j+2]=twin.b[j+2];
+    P.o[j]=-twin.o[j];P.o[j+1]=twin.o[j+1];P.o[j+2]=twin.o[j+2];
+  }
+  if(P.st.length!==1||P.st[0][1]==='T'){
+    const pairs=twin.pairs.map(pr=>P.pairOf(pr.A.replace(/[LR]$/,''),pr.B.replace(/[LR]$/,'')));
+    for(let i=0;i<P.n;i++){P.pr[i]=pairs[twin.pr[i]];P.w[i]=twin.w[i];}
+  }
+  if(P.d.pathExtensorWrap){P.tend=Float64Array.from(twin.tend);if(P.m?.colors)paint(P,...P.m.colors);}
+}
 function xf(pr,w,x,y,z,out,i){
   const q=pr.q,t=pr.t;
   let qx=q[0]+(q[4]-q[0])*w,qy=q[1]+(q[5]-q[1])*w,qz=q[2]+(q[6]-q[2])*w,qw=q[3]+(q[7]-q[3])*w;
@@ -345,11 +424,13 @@ function xf(pr,w,x,y,z,out,i){
 /* 跨肩、跨髋的大肌肉：不做旋转蒙皮，而是每帧把止点（随肱骨 / 股骨移动）换算回躯干坐标，
    按“起点 → 止点”重新铺出纤维并贴合体表，这样手臂张开时肌肉是被拉直、拉长，而不是被掀起来 */
 function arcSamples(Q){
-  const cum=[0];for(let k=1;k<Q.length;k++)cum.push(cum[k-1]+Math.hypot(...Q[k].map((x,m)=>x-Q[k-1][m])));
+  const cum=[0];for(let k=1;k<Q.length;k++)cum.push(cum[k-1]+Math.hypot(Q[k][0]-Q[k-1][0],Q[k][1]-Q[k-1][1],Q[k][2]-Q[k-1][2]));
   const length=cum[cum.length-1];
   return{length,samples:Q,at:v=>{
-    const t=clamp(v)*length;let j=1;while(j<Q.length-1&&cum[j]<t)j++;
-    const f=(t-cum[j-1])/((cum[j]-cum[j-1])||1);return Q[j-1].map((x,k)=>x+(Q[j][k]-x)*f);
+    const t=clamp(v)*length;let j=1,end=Q.length-1;
+    while(j<end){const middle=(j+end)>>1;if(cum[middle]<t)j=middle+1;else end=middle;}
+    const f=(t-cum[j-1])/((cum[j]-cum[j-1])||1),a=Q[j-1],b=Q[j];
+    return[a[0]+(b[0]-a[0])*f,a[1]+(b[1]-a[1])*f,a[2]+(b[2]-a[2])*f];
   }};
 }
 /* 扇形肌逐纤维保留两端腱长。v 追踪静止材料位置，肌腱交界随肌腹伸缩滑动。
@@ -386,7 +467,8 @@ function fixedTendonSheet(rest,current){
     let tendon=0,belly=0;
     for(let j=0;j<24;j++){
       const v=(j+.5)/24,p=A.at(v),q=B.at(v),c=C.at(j/24),e=C.at((j+1)/24);
-      const jac=Math.hypot(...crs(q.map((x,k)=>(x-p[k])/(hi-lo)),e.map((x,k)=>x-c[k])));
+      const ax=(q[0]-p[0])/(hi-lo),ay=(q[1]-p[1])/(hi-lo),az=(q[2]-p[2])/(hi-lo),bx=e[0]-c[0],by=e[1]-c[1],bz=e[2]-c[2];
+      const jac=Math.hypot(ay*bz-az*by,az*bx-ax*bz,ax*by-ay*bx);
       const t=sm(Math.max(1-v/a0,1-(1-v)/a1));
       const weight=jac*Math.pow(Math.min(1,v/.1,(1-v)/.1),.6)*(1-.5*t);
       tendon+=weight*t;belly+=weight*(1-t);
@@ -443,11 +525,15 @@ function hingeWrap(pts,C,n,I0,r,lift){
 const _m=new THREE.Matrix4(),_q=new THREE.Quaternion(),_q2=new THREE.Quaternion(),_q3=new THREE.Quaternion(),_p=new THREE.Vector3();
 function rebuild(P){
   const d=P.d,dy=d.dyn,s=P.s,sd=x=>(x==='root'||x==='lumbar'||x==='thorax')?x:x+(s>0?'L':'R');
+  const build=shape=>shape.t==='s'?buildSheet(shape,P.scratch??=surfaceBuffer(P.n)):buildTube(shape,P.scratch??=surfaceBuffer(P.n));
   const fill=R=>{
     if(d.pathExtensorWrap){P.tend=R.tend;if(P.m?.colors)paint(P,...P.m.colors);}
     for(let i=0,j=0;i<P.n;i++,j+=3){
     P.b[j]=R.b[j]*s;P.b[j+1]=R.b[j+1];P.b[j+2]=R.b[j+2];P.o[j]=R.o[j]*s;P.o[j+1]=R.o[j+1];P.o[j+2]=R.o[j+2];
-    const [A,B,w]=wAt(P.st,R.v[i],R.b[j+1]);P.pr[i]=P.pairOf(A,B);P.w[i]=w;}};
+    // A single fixed reference bone has the same weights for every pose.
+    if(P.st.length!==1||P.st[0][1]==='T'){
+      const [A,B,w]=wAt(P.st,R.v[i],R.b[j+1]);P.pr[i]=P.pairOf(A,B);P.w[i]=w;
+    }}};
   if(d.pathStops){
     // Deform the centreline, then rebuild cross sections with a transported
     // frame. Vertex-wise skinning pinches long biarticular tendons at the knee.
@@ -482,7 +568,7 @@ function rebuild(P){
       // conserves its volume. tau is divided back so tendon radius stays constant.
       const L0=d.restCurve.length,a0=d.t0??.1,a1=d.t1??.1,belly=Math.max(.02,curve.length-(a0+a1)*L0);
       const fibre=clamp(Math.sqrt((1-a0-a1)*L0/belly),.7,1.5);
-      fill(buildTube({...d,P:path,path:curve.at,frameNormal:dir(0,0,-1),t0:a0*L0/curve.length,t1:a1*L0/curve.length,
+      fill(build({...d,P:path,path:curve.at,frameNormal:dir(0,0,-1),t0:a0*L0/curve.length,t1:a1*L0/curve.length,
         w:d.w*fibre,d:d.d*fibre,tau:(d.tau??.24)/fibre,transportFrame:true}));return;
     }
     let frameNormal=d.frameNormal;
@@ -535,7 +621,7 @@ function rebuild(P){
         return p.map((x,k)=>x+E[k]*lift*weight*sm(v/.025));
       };
     }
-    fill(buildTube({...d,P:path,path:wrappedPath,frameNormal,w:d.w*scale,d:d.d*scale,transportFrame:true}));return;
+    fill(build({...d,P:path,path:wrappedPath,frameNormal,w:d.w*scale,d:d.d*scale,transportFrame:true}));return;
   }
   /* 肩胛骨当前相对胸廓的上回旋角与上提量（取自肩带骨段） */
   const G=seg[sd('girdle')],ang=Math.abs(G.rotation.z),lift=G.position.y-(piv.girdleL.y-piv.thorax.y),shiftX=G.position.x*s-SCAP_X;
@@ -549,7 +635,7 @@ function rebuild(P){
     return;
   }
   if(dy.scap){   /* 肩胛骨本身：所有控制点都随肩胛骨滑动 */
-    fill(d.t==='s'?buildSheet({...d,O:d.O.map(scapNow),I:d.I.map(scapNow)}):buildTube({...d,P:d.P.map(scapNow)}));return;
+    fill(build(d.t==='s'?{...d,O:d.O.map(scapNow),I:d.I.map(scapNow)}:{...d,P:d.P.map(scapNow)}));return;
   }
   const ref=sd(dy.ref),onScap=dy.ins==='scap',ins=onScap?ref:sd(dy.ins),c=piv[ins];
   _m.copy(SM[ref]).invert();
@@ -621,8 +707,10 @@ function rebuild(P){
       for(let i=anchor+1;i<M3.length;i++)shift[i]=i<=gaps?shift[i-1].map((x,k)=>x+push[i-1][k]):shift[gaps].map(x=>x*Math.max(0,1-(i-gaps)/3));
       // The spacing holds along the whole belly and closes only into the two
       // attachments; a mid-belly bump alone leaves knife-edged ends.
+      const columns=new Map();
       drape=(u,v)=>{
-        const O=crv(O2,u),M=crv(M3,u),I=crv(I3,u),w=crv(shift,u),g=sm(v/.08)*sm((1-v)/.15);
+        if(!columns.has(u))columns.set(u,[crv(O2,u),crv(M3,u),crv(I3,u),crv(shift,u)]);
+        const [O,M,I,w]=columns.get(u),g=sm(v/.08)*sm((1-v)/.15);
         return O.map((x,k)=>2*(v-.5)*(v-1)*x-4*v*(v-1)*M[k]+2*v*(v-.5)*I[k]+w[k]*g);
       };
     }
@@ -637,13 +725,16 @@ function rebuild(P){
     if(dy.sphericalFan){
       // Keep the broad adductor fan on the medial side of the hip during
       // deep flexion; a straight ruled surface can turn inside out there.
-      const centre=new THREE.Vector3(c.x*s,c.y,c.z),rotation=new THREE.Quaternion(),point=new THREE.Vector3();
+      const centre=new THREE.Vector3(c.x*s,c.y,c.z),rotation=new THREE.Quaternion(),point=new THREE.Vector3(),columns=new Map();
       const flexion=2*Math.atan2(Math.abs(_q.x),Math.abs(_q.w))/rad(1),wrap=sm((flexion-70)/40);
       path=(u,v)=>{
-        const origin=crv(O2,u),insertion=crv(I2,u);
-        const start=new THREE.Vector3(...origin).sub(centre),end=new THREE.Vector3(...insertion).sub(centre);
-        const a=start.length(),b=end.length();start.normalize();end.normalize();
-        rotation.identity().slerp(new THREE.Quaternion().setFromUnitVectors(start,end),v);
+        if(!columns.has(u)){
+          const origin=crv(O2,u),insertion=crv(I2,u),start=new THREE.Vector3(...origin).sub(centre),end=new THREE.Vector3(...insertion).sub(centre);
+          const a=start.length(),b=end.length();start.normalize();end.normalize();
+          columns.set(u,{origin,insertion,start,a,b,turn:new THREE.Quaternion().setFromUnitVectors(start,end)});
+        }
+        const {origin,insertion,start,a,b,turn}=columns.get(u);
+        rotation.identity().slerp(turn,v);
         const arc=point.copy(start).applyQuaternion(rotation).multiplyScalar(a+(b-a)*v).add(centre).toArray();
         return arc.map((x,k)=>(origin[k]+(insertion[k]-origin[k])*v)*(1-wrap)+x*wrap);
       };
@@ -652,14 +743,17 @@ function rebuild(P){
       // Rotate the fan's transverse spread instead of linearly mixing opposing
       // origin/insertion edges, which collapses the clavicular sheet near 90°.
       const centre=pts=>crv(pts,.5),O0=centre(d.O),I0=centre(d.I),M0=centre(d.M),Oc=centre(O2),Ic=centre(I2),Mc=centre(M2);
-      const rotation=new THREE.Quaternion(),originRotation=clavicleRotation.clone(),spread=new THREE.Vector3(),originSpread=new THREE.Vector3();
+      const rotation=new THREE.Quaternion(),originRotation=clavicleRotation.clone(),spread=new THREE.Vector3(),originSpread=new THREE.Vector3(),columns=new Map();
       path=(u,v)=>{
-        const o=crv(d.O,u),i=crv(d.I,u),m=crv(d.M,u),moved=crv(O2,u);
+        if(!columns.has(u)){
+          const o=crv(d.O,u),i=crv(d.I,u),m=crv(d.M,u),moved=crv(O2,u);
+          originSpread.set(...o.map((x,k)=>x-O0[k])).applyQuaternion(originRotation);
+          columns.set(u,{o,i,m,moved,originOffset:originSpread.toArray()});
+        }
+        const {o,i,m,moved,originOffset}=columns.get(u);
         const a=2*(v-.5)*(v-1),b=-4*v*(v-1),c=2*v*(v-.5);
         spread.set(...o.map((x,k)=>a*(x-O0[k])+b*(m[k]-M0[k])+c*(i[k]-I0[k])));
-        originSpread.set(...o.map((x,k)=>x-O0[k])).applyQuaternion(originRotation);
         rotation.copy(originRotation).slerp(loftRotation,v);spread.applyQuaternion(rotation);
-        const originOffset=[originSpread.x,originSpread.y,originSpread.z];
         return [spread.x,spread.y,spread.z].map((x,k)=>x+a*Oc[k]+b*Mc[k]+c*Ic[k]+(1-v)*(moved[k]-Oc[k]-originOffset[k]));
       };
     }
@@ -717,7 +811,7 @@ function rebuild(P){
       d2.path=v=>point.copy(start).applyQuaternion(rotation.identity().slerp(turn,v)).multiplyScalar(r0+(r1-r0)*v).add(centre).toArray();
     }
   }
-  if(dy.fixedTendons){fill(buildSheet(fixedTendonSheet(d,d2)));return;}
+  if(dy.fixedTendons){fill(build(fixedTendonSheet(d,d2)));return;}
   const kk=clamp(Math.sqrt(P.Lr/(Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])||P.Lr)),.78,dy.kmax||1.4);
   if(d.t==='s')d2.T=d.T*kk;else{d2.w=d.w*kk;d2.d=d.d*kk;}
   if(loftRotation){
@@ -726,13 +820,25 @@ function rebuild(P){
     const elevation=Math.acos(clamp(1-2*(loftRotation.x**2+loftRotation.z**2),-1,1))/rad(1);
     d2.T*=1-.95*sm((elevation-60)/115);
   }
-  fill(d.t==='s'?buildSheet(d2):buildTube(d2));
+  fill(build(d2));
 }
-function skinAll(){
+function skinAll({visibleOnly=false}={}){
   body.updateMatrixWorld(true);
-  for(const k in seg){SQ[k]=SQ[k]||new THREE.Quaternion();seg[k].getWorldQuaternion(SQ[k]);SM[k]=seg[k].matrixWorld;}
+  skinVersion++;
+  for(const k in seg){
+    SM[k]=seg[k].matrixWorld;
+    if(!previousMatrices[k]||matrixChanged(SM[k],previousMatrices[k])){
+      changedAt[k]=skinVersion;
+      (previousMatrices[k]??=new THREE.Matrix4()).copy(SM[k]);
+      (inverseMatrices[k]??=new THREE.Matrix4()).copy(SM[k]).invert();
+      seg[k].getWorldQuaternion(SQ[k]??=new THREE.Quaternion());
+    }
+  }
   for(const P of parts){
-    if(P.d.dyn)rebuild(P);
+    if(visibleOnly&&!P.mesh.visible)continue;
+    const rebuilt=P.d.dyn&&shapeChanged(P);
+    if(!rebuilt&&!P.pairs.some(pr=>changedAt[pr.A]>P.lastSkin||changedAt[pr.B]>P.lastSkin))continue;
+    if(rebuilt){if(canMirrorShape(P))mirrorShape(P);else rebuild(P);}
     for(const pr of P.pairs){
       const a=SQ[pr.A],b=SQ[pr.B],sg=(a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w)<0?-1:1,q=pr.q,t=pr.t;
       q[0]=a.x;q[1]=a.y;q[2]=a.z;q[3]=a.w;q[4]=b.x*sg;q[5]=b.y*sg;q[6]=b.z*sg;q[7]=b.w*sg;
@@ -746,8 +852,9 @@ function skinAll(){
     }
     const b=P.b,o=P.o,pos=P.pos,prs=P.pairs,pi=P.pr,w=P.w;
     for(let i=0,j=0;i<P.n;i++,j+=3){const pr=prs[pi[i]],c=pr.c;xf(pr,w[i],b[j]-c.x+k*o[j],b[j+1]-c.y+k*o[j+1],b[j+2]-c.z+k*o[j+2],pos,j);}
-    P.geo.attributes.position.needsUpdate=true;P.geo.computeVertexNormals();
+    P.geo.attributes.position.needsUpdate=true;updateDeformedNormals(P.geo);
     if(P.seam)smoothMuscleSeam(P.geo,P.seam,P.seamCount);
+    P.lastSkin=skinVersion;
   }
 }
 

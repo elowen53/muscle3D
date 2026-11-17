@@ -62,6 +62,31 @@ export function createMuscleSurface(maxAnisotropy = 1) {
   };
 }
 
+/** Area-weighted normals for the indexed, packed Float32 meshes we deform.
+ * Work directly on existing buffers instead of allocating vectors or dispatching
+ * BufferAttribute accessors for every corner of every triangle each frame. */
+export function updateDeformedNormals(geometry) {
+  const positions = geometry.attributes.position.array;
+  const attribute = geometry.attributes.normal, normals = attribute.array;
+  const indices = geometry.index.array;
+  normals.fill(0);
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3;
+    const cbx = positions[c] - positions[b], cby = positions[c + 1] - positions[b + 1], cbz = positions[c + 2] - positions[b + 2];
+    const abx = positions[a] - positions[b], aby = positions[a + 1] - positions[b + 1], abz = positions[a + 2] - positions[b + 2];
+    const x = cby * abz - cbz * aby, y = cbz * abx - cbx * abz, z = cbx * aby - cby * abx;
+    normals[a] += x; normals[a + 1] += y; normals[a + 2] += z;
+    normals[b] += x; normals[b + 1] += y; normals[b + 2] += z;
+    normals[c] += x; normals[c + 1] += y; normals[c + 2] += z;
+  }
+  for (let i = 0; i < normals.length; i += 3) {
+    const x = normals[i], y = normals[i + 1], z = normals[i + 2];
+    const inverseLength = 1 / (Math.sqrt(x * x + y * y + z * z) || 1);
+    normals[i] = x * inverseLength; normals[i + 1] = y * inverseLength; normals[i + 2] = z * inverseLength;
+  }
+  attribute.needsUpdate = true;
+}
+
 /** UV seams duplicate positions; average their animated normals to hide the join. */
 export function smoothMuscleSeam(geometry, radialSegments, vertexCount = geometry.getAttribute('normal').count) {
   const normals = geometry.getAttribute('normal');

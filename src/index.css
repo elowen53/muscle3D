@@ -85,6 +85,8 @@ html, body, #root { height: 100%; }
 .scene-host { position: absolute; inset: 0; }
 .scene-host canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 .scene-host canvas.drag { cursor: grabbing; }
+.scene-fps { position: absolute; z-index: 1; top: 14px; right: 16px; display: flex; align-items: baseline; gap: 8px; padding: 5px 9px; border: 1px solid #39424d; border-radius: 7px; background: #12171de8; color: #a6b0bb; font-size: 10px; pointer-events: none; }
+.scene-fps strong { min-width: 3ch; text-align: right; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: #e4e9ef; }
 .stage-heading { position: absolute; z-index: 1; top: 30px; left: 32px; pointer-events: none; }
 .viewport-badge { padding: 5px 9px; font-weight: 400; gap: 7px; background: #11161b55; font-size: 10px; color: #a6b0bb; }
 .stage-heading h1 { margin-top: 12px; font-size: clamp(20px, 2vw, 27px); font-weight: 600; letter-spacing: 1.5px; }

@@ -5,7 +5,7 @@ import { createMuscleSurface } from './muscle-surface.js';
 import { createAnatomyModel, actionPose, POSE_KEYS as KEYS, REST_POSE as REST } from './anatomy-model.js';
 
 /** Owns Three.js resources only; all application UI is rendered by React. */
-export function createAtlasScene(stage, store, { onHover = () => {}, onReady = () => {} } = {}) {
+export function createAtlasScene(stage, store, { onHover = () => {}, onReady = () => {}, onFps = () => {} } = {}) {
 const rad=d=>d*Math.PI/180;
 const AID=Object.fromEntries(ACTIONS.map(a=>[a.id,a]));
 
@@ -46,9 +46,14 @@ const cur={...REST};
 /* ---------- Interaction state ---------- */
 let st = store.getSnapshot();
 let hover = null;
+let skinDirty = true;
 let time = 0, progress = 0, direction = 0;
 let animationId = 0, disposed = false, lastReport = 0;
 const events = new AbortController();
+let fpsStart = null, fpsFrames = 0;
+document.addEventListener('visibilitychange', () => {
+  fpsStart = null;fpsFrames = 0;onFps(null);
+}, { signal: events.signal });
 const C_DIM=0x6a5553,C_DIMT=0x9a938a;
 canvas.setAttribute('aria-label', '可交互的 3D 肌肉解剖模型');
 canvas.setAttribute('role', 'img');
@@ -69,7 +74,7 @@ function paint(){
     if(m.cur!==c){m.cur=c;setCol(m,c,t);}
     m.mat.emissive.setHex(em);
     const visible=st.muscle===m.id||(st.deep?!m.cover:!m.deep);
-    for(const mesh of m.meshes)mesh.visible=visible;
+    for(const mesh of m.meshes){if(mesh.visible!==visible)skinDirty=true;mesh.visible=visible;}
   }
   setDepthMode(st.deep);
 }
@@ -147,11 +152,12 @@ const unsubscribe=store.subscribe(()=>{
     direction=Math.sign(next.seek.progress-progress)||direction;
     progress=next.seek.progress;time=seekTime(progress);
   }
+  if(next.deep!==st.deep)skinDirty=true;
   st=next;paint();
 });
 if(st.action){progress=st.seek.progress;time=seekTime(progress);}
 cam.goal=rad(st.view.angle);
-let last=performance.now(),first=true,previousSide;
+let last=performance.now(),first=true,previousSide,lastSkinnedSide;
 function frame(now){
   if(disposed)return;
   const dt=Math.min(.05,(now-last)/1000);last=now;
@@ -166,8 +172,9 @@ function frame(now){
   }
   const k=st.playing?1-Math.pow(.0005,dt):1;let moved=first?1:0;first=false;
   for(const key of KEYS){const d=(target[key]-cur[key])*k;cur[key]+=d;moved+=Math.abs(d);}
-  applyPose(cur,side||previousSide);
-  if(moved>1e-4)skinAll();
+  const poseSide=side||previousSide;
+  applyPose(cur,poseSide);
+  if(moved>1e-4||skinDirty||poseSide!==lastSkinnedSide){skinAll({visibleOnly:true});skinDirty=false;lastSkinnedSide=poseSide;}
   if(A)previousSide=A.side;else if(Math.abs(cur.hipFlex)+Math.abs(cur.hipAbd)+Math.abs(cur.knee)<.5)previousSide=undefined;
   if(st.spin)cam.theta+=dt*.5;
   if(cam.goal!==null){
@@ -176,6 +183,18 @@ function frame(now){
     if(Math.abs(d)<.002)cam.goal=null;
   }
   updCam();renderer.render(scene,camera);
+  if(!document.hidden){
+    const renderedAt=performance.now();
+    if(fpsStart===null)fpsStart=renderedAt;
+    else{
+      fpsFrames++;
+      const elapsed=renderedAt-fpsStart;
+      if(elapsed>=500){
+        onFps(Math.round(fpsFrames*1000/elapsed));
+        fpsStart=renderedAt;fpsFrames=0;
+      }
+    }
+  }
   animationId=requestAnimationFrame(frame);
 }
 paint();animationId=requestAnimationFrame(frame);onReady();
