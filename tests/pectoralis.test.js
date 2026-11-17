@@ -46,3 +46,25 @@ test('upper chest is covered by muscle rather than exposed torso at rest', () =>
     assert.equal(meshes.filter(mesh => mesh.userData.mid === id).length, 2, 'heads remain independently selectable')
   }
 })
+
+test('shoulder abduction does not flip neighboring chest surface normals', () => {
+  const action = ACTIONS.find(action => action.id === 'sh_abd')
+  // Include the reported 90° region and the full range, with the actual shrug.
+  for (let step = 0; step <= 36; step++) {
+    pose(actionPose(action, step / 36))
+    for (const part of chest) {
+      const stride = Math.ceil(part.d.nv * 1.5) + 1
+      const columns = part.n / 2 / stride
+      const normal = part.geo.attributes.normal
+      // Exclude the collapsed tendon rim; test the rendered belly on both sides.
+      for (let u = 1; u < columns - 1; u++) for (let v = 2; v < stride - 2; v++) {
+        const a = u * stride + v
+        for (const delta of [1, stride]) {
+          const b = a + delta
+          const dot = normal.getX(a) * normal.getX(b) + normal.getY(a) * normal.getY(b) + normal.getZ(a) * normal.getZ(b)
+          assert.ok(dot > 0, `${part.m.id} side ${part.s} progress ${step / 36}: folded surface at ${u},${v} (${dot})`)
+        }
+      }
+    }
+  }
+})

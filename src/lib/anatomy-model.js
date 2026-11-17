@@ -190,7 +190,8 @@ function buildSheet(d){
   const surfaceU=u=>d.range?d.range[0]+u*(d.range[1]-d.range[0]):u;
   const pointAt=(u,v)=>{
     const O=crv(d.O,clamp(u)),I=crv(d.I,clamp(u)),M=d.M&&crv(d.M,clamp(u)),p=[0,0,0];
-    for(let k=0;k<3;k++)p[k]=M?2*(v-.5)*(v-1)*O[k]-4*v*(v-1)*M[k]+2*v*(v-.5)*I[k]:O[k]+(I[k]-O[k])*v;
+    const path=d.path&&d.path(clamp(u),v);
+    for(let k=0;k<3;k++)p[k]=path?path[k]:M?2*(v-.5)*(v-1)*O[k]-4*v*(v-1)*M[k]+2*v*(v-.5)*I[k]:O[k]+(I[k]-O[k])*v;
     if(d.ball&&d.ball.D){   // 绕关节球：整条肌束先朝同一侧平滑弯出（两端附着点不动）
       const D=crv(d.ball.D,clamp(u)),t=(v-crv(d.ball.V,clamp(u))[0])/.22,g=Math.exp(-t*t)*sm(v/.06)*sm((1-v)/.06);
       p[0]+=D[0]*g;p[1]+=D[1]*g;p[2]+=D[2]*g;}
@@ -207,7 +208,13 @@ function buildSheet(d){
     const a=sharedEdge?pointAt(surfaceU(u)+.002,v):G[id(Math.min(nu,i+1),j)],b=sharedEdge?pointAt(surfaceU(u)-.002,v):G[id(Math.max(0,i-1),j)],c=G[id(i,Math.min(nv,j+1))],e=G[id(i,Math.max(0,j-1))];
     const ref=nrm([p[0]-ax[0],0,p[2]-ax[1]]);
     let n=crs([a[0]-b[0],a[1]-b[1],a[2]-b[2]],[c[0]-e[0],c[1]-e[1],c[2]-e[2]]);
-    if(Math.hypot(n[0],n[1],n[2])<1e-7)n=ref;else{n=nrm(n);if(dot(n,ref)<0)n=[-n[0],-n[1],-n[2]];}
+    if(Math.hypot(n[0],n[1],n[2])<1e-7)n=ref;else{n=nrm(n);if(!d.oriented&&dot(n,ref)<0)n=[-n[0],-n[1],-n[2]];}
+    if(d.frontDepth){
+      // The clavicular belly keeps its depth toward the anterior chest. Blend
+      // gradually into surface-normal thickness across the sternocostal fan.
+      const w=1-sm((surfaceU(u)-1/3)/.6);
+      n=nrm([n[0]*(1-w),n[1]*(1-w),n[2]*(1-w)+w]);
+    }
     let tend=sm(Math.max(1-v/t0,1-(1-v)/t1)),hm=1;
     if(d.mod){const q=d.mod(u,v);hm=q.h;tend=Math.max(tend,q.t);}
     /* eu：两侧边缘保留的厚度比例（与相邻肌束相接的一侧不收薄到 0，避免出现缝隙） */
@@ -327,6 +334,7 @@ function rebuild(P){
   /* 止点：随肱骨 / 股骨运动的换算回参考骨段；止于肩胛骨的（菱形肌、肩胛提肌）随肩胛骨滑动 */
   const toRef=onScap?scapNow:p=>{_p.set(p[0]*s,p[1],p[2]).sub(c).applyMatrix4(SM[ins]).applyMatrix4(_m).add(piv[ref]);return[_p.x*s,_p.y,_p.z];};
   _q.copy(SQ[ref]).invert().multiply(SQ[ins]);
+  const loftRotation=dy.rotatingLoft?new THREE.Quaternion(_q.x,s*_q.y,s*_q.z,_q.w):null;
   /* 肌腹只跟随骨干的摆动；绕骨干长轴的旋转（肩内 / 外旋）只卷动止点，不应把肌腹从关节球上拧开 */
   if(_q.y*_q.y+_q.w*_q.w>1e-8){_q3.set(0,_q.y,0,_q.w).normalize().invert();_q.multiply(_q3);}
   _q2.set(0,0,0,1).slerp(_q,dy.m||0);
@@ -348,6 +356,22 @@ function rebuild(P){
         const movedO=O2[i];
         return[(movedO[0]+n[0])/2+_p.x*s,(movedO[1]+n[1])/2+_p.y,(movedO[2]+n[2])/2+_p.z];});
     }else if(d.M&&dy.m)M2=d.M.map(part);
+    let path;
+    if(loftRotation){
+      // Rotate the fan's transverse spread instead of linearly mixing opposing
+      // origin/insertion edges, which collapses the clavicular sheet near 90°.
+      const centre=pts=>crv(pts,.5),O0=centre(d.O),I0=centre(d.I),M0=centre(d.M),Oc=centre(O2),Ic=centre(I2),Mc=centre(M2);
+      const rotation=new THREE.Quaternion(),originRotation=clavicleRotation.clone(),spread=new THREE.Vector3(),originSpread=new THREE.Vector3();
+      path=(u,v)=>{
+        const o=crv(d.O,u),i=crv(d.I,u),m=crv(d.M,u),moved=crv(O2,u);
+        const a=2*(v-.5)*(v-1),b=-4*v*(v-1),c=2*v*(v-.5);
+        spread.set(...o.map((x,k)=>a*(x-O0[k])+b*(m[k]-M0[k])+c*(i[k]-I0[k])));
+        originSpread.set(...o.map((x,k)=>x-O0[k])).applyQuaternion(originRotation);
+        rotation.copy(originRotation).slerp(loftRotation,v);spread.applyQuaternion(rotation);
+        const originOffset=[originSpread.x,originSpread.y,originSpread.z];
+        return [spread.x,spread.y,spread.z].map((x,k)=>x+a*Oc[k]+b*Mc[k]+c*Ic[k]+(1-v)*(moved[k]-Oc[k]-originOffset[k]));
+      };
+    }
     if(ball){
       /* 仅按“起点-止点”连线铺面时，手臂一摆动连线就会穿过关节球。
          这里让每条肌束的肌腹控制点留在它静止时所在的那一侧（随关节转动一半），并保持在球面之外。 */
@@ -360,7 +384,8 @@ function rebuild(P){
       ball.E=ball.E.map((e,i)=>{
         const O=O2[i],Mi=M2[i],I=I2[i];let best=1e9,q=e,vb=.5;
         for(let j=0;j<=24;j++){const v=j/24,x=[0,0,0];
-          for(let k=0;k<3;k++)x[k]=2*(v-.5)*(v-1)*O[k]-4*v*(v-1)*Mi[k]+2*v*(v-.5)*I[k]-ball.c[k];
+          const curved=path&&path(i/(O2.length-1),v);
+          for(let k=0;k<3;k++)x[k]=(curved?curved[k]:2*(v-.5)*(v-1)*O[k]-4*v*(v-1)*Mi[k]+2*v*(v-.5)*I[k])-ball.c[k];
           const l=Math.hypot(x[0],x[1],x[2]);if(l<best){best=l;vb=v;q=l>1e-6?[x[0]/l,x[1]/l,x[2]/l]:e;}}
         // Long sheets may pass almost through the joint centre at full elevation.
         // Keep their anatomical wrapping side instead of flipping to the nearest side.
@@ -368,7 +393,7 @@ function rebuild(P){
         /* 该肌束整体弯出的幅度：把最深的一点带回球面，逐点修正就只剩很小的量 */
         const A=Math.max(0,ball.r-best);ball.V.push([vb,0,0]);ball.D.push([E[0]*A,E[1]*A,E[2]*A]);return E;});
     }
-    d2={...d,O:O2,I:I2,M:M2,ball};a=crv(O2,.5);b=crv(I2,.5);}
+    d2={...d,O:O2,I:I2,M:M2,ball,path};a=crv(O2,.5);b=crv(I2,.5);}
   else{
     const n=d.P.length,k=dy.n||1;if(ball)ball.E=[sideOf(crv(d.P,.5))];
     d2={...d,ball,P:d.P.map((p,i)=>{
@@ -378,6 +403,12 @@ function rebuild(P){
     a=d2.P[0];b=d2.P[n-1];}
   const kk=clamp(Math.sqrt(P.Lr/(Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])||P.Lr)),.78,dy.kmax||1.4);
   if(d.t==='s')d2.T=d.T*kk;else{d2.w=d.w*kk;d2.d=d.d*kk;}
+  if(loftRotation){
+    // Visual shell thickness tapers at high elevation so the offset surface
+    // cannot curl over the tightly bent belly. This is not a volume simulation.
+    const elevation=Math.acos(clamp(1-2*(loftRotation.x**2+loftRotation.z**2),-1,1))/rad(1);
+    d2.T*=1-.95*sm((elevation-60)/115);
+  }
   fill(d.t==='s'?buildSheet(d2):buildTube(d2));
 }
 function skinAll(){
@@ -435,7 +466,7 @@ const SHAPES={
    // Drape the belly over the anterior chest, rather than radially projecting a
    // straight chord from the more posterior clavicle through the thorax.
    const M=O.map((o,i)=>[(o[0]+I[i][0])/2,(o[1]+I[i][1])/2,.105]);
-   const head=(a,b)=>[sh(O,I,.028,{M,range:[a,b],dyn:{...ARMB,clavOrigins:3,md:true,m:.3},nu:12,nv:18,t0:.05,t1:.14,
+   const head=(a,b)=>[sh(O,I,.028,{M,range:[a,b],oriented:true,frontDepth:true,dyn:{...ARMB,clavOrigins:3,md:true,m:.3,rotatingLoft:true,stableSide:true},nu:12,nv:18,t0:.05,t1:.14,
      mod:u=>({h:1-.06*Math.exp(-Math.pow((a+u*(b-a)-1/3)/.035,2)),t:0})})];
    return {pec_clav:head(0,1/3),pec_stern:head(1/3,1)};
  })(),
