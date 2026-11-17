@@ -1097,7 +1097,9 @@ MUSCLES.forEach((m,idx)=>{
   m.mat=new THREE.MeshPhysicalMaterial({
     vertexColors:true,...muscleSurface,normalScale:new THREE.Vector2(.48,.32),
     roughness:.62,metalness:0,ior:1.38,
-    anisotropy:.3,anisotropyRotation:Math.PI/2,
+    // Without explicit tangents, anisotropic highlights sparkle at thin mesh
+    // silhouettes. The shared color/normal maps retain the directional fibres.
+    anisotropy:0,
     clearcoat:.12,clearcoatRoughness:.48,side:THREE.DoubleSide,
   });
   m.base=C_NORMAL[idx%3];m.meshes=[];m.parts=[];
