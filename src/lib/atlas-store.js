@@ -23,7 +23,7 @@ export function seekTime(progress) {
 
 export function createAtlasStore() {
   let state = {
-    tab: 'm', muscle: null, action: null, playing: true, spin: false, deep: false,
+    tab: 'm', muscle: null, action: null, playing: true, spin: false, deep: false, skeleton: false,
     view: { angle: 25, version: 0 }, seek: { progress: 0, version: 0 },
   }
   let playback = { progress: 0, direction: 0 }
@@ -48,7 +48,7 @@ export function createAtlasStore() {
     selectMuscle: (id) => {
       const muscle = MUSCLE_BY_ID[id]
       if (!muscle) return
-      emit({ muscle: id, action: null, tab: 'm', spin: false,
+      emit({ muscle: id, action: null, tab: 'm', spin: false, skeleton: false,
         deep: muscle.deep ? true : muscle.cover ? false : state.deep, view: view(muscle.v) })
     },
     selectAction: (id) => {
@@ -66,6 +66,7 @@ export function createAtlasStore() {
     clearSelection: () => emit({ muscle: null, action: null }),
     lookFrom: (angle) => emit({ view: view(angle), spin: false }),
     togglePlaying: () => emit({ playing: !state.playing }),
+    toggleSkeleton: () => emit({ skeleton: !state.skeleton }),
     toggleDeep: () => {
       const deep = !state.deep
       const muscle = MUSCLE_BY_ID[state.muscle]

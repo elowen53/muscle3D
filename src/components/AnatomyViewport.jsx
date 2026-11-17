@@ -26,7 +26,8 @@ export function AnatomyViewport({ store }) {
         {muscle.cn}{muscle.alias && <span>{muscle.alias}</span>}
       </div>}
       <div className="stage-footer">
-        {state.action && <div className="model-legend" aria-label="肌肉颜色图例">
+        {state.skeleton && <div className="model-legend" aria-label="骨骼颜色图例"><span>米白 · 骨骼</span><span>蓝灰 · 椎间盘 / 肋软骨</span></div>}
+        {state.action && !state.skeleton && <div className="model-legend" aria-label="肌肉颜色图例">
           <span><i className="role-dot ago" />原动肌</span>
           <span><i className="role-dot syn" />协同 / 稳定肌</span>
           <span><i className="role-dot ant" />拮抗肌</span>
@@ -38,8 +39,9 @@ export function AnatomyViewport({ store }) {
           <Button variant={state.spin ? 'default' : 'outline'} size="sm" aria-pressed={state.spin} onClick={() => store.setSpin(!state.spin)}>
             <RotateCw className={state.spin ? 'animate-spin [animation-duration:6s]' : ''} />自动旋转
           </Button>
+          <Button variant={state.skeleton ? 'default' : 'outline'} size="sm" aria-pressed={state.skeleton} onClick={() => store.toggleSkeleton()}>骨骼</Button>
           <label className="deep-control" htmlFor="deep-layer"><Layers className="size-4" />深层肌
-            <Switch id="deep-layer" checked={state.deep} onCheckedChange={() => store.toggleDeep()} aria-label="显示深层肌" />
+            <Switch id="deep-layer" checked={state.deep} disabled={state.skeleton} onCheckedChange={() => store.toggleDeep()} aria-label="显示深层肌" />
           </label>
         </div>
         <p className="interaction-hint">拖动旋转 · 滚轮缩放 · 右键平移 · 点击肌肉查看详情</p>

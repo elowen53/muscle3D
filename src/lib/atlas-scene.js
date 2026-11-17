@@ -73,10 +73,10 @@ function paint(){
     if(hover===m.id)em=em?(new THREE.Color(em)).addScalar(.12).getHex():0x3a1610;
     if(m.cur!==c){m.cur=c;setCol(m,c,t);}
     m.mat.emissive.setHex(em);
-    const visible=st.muscle===m.id||(st.deep?!m.cover:!m.deep);
+    const visible=!st.skeleton&&(st.muscle===m.id||(st.deep?!m.cover:!m.deep));
     for(const mesh of m.meshes){if(mesh.visible!==visible)skinDirty=true;mesh.visible=visible;}
   }
-  setDepthMode(st.deep);
+  setDepthMode(st.deep,st.skeleton);
 }
 
 const cam={theta:rad(25),phi:rad(84),dist:4.5,tx:0,ty:.92,goal:null};
@@ -152,7 +152,7 @@ const unsubscribe=store.subscribe(()=>{
     direction=Math.sign(next.seek.progress-progress)||direction;
     progress=next.seek.progress;time=seekTime(progress);
   }
-  if(next.deep!==st.deep)skinDirty=true;
+  if(next.deep!==st.deep||next.skeleton!==st.skeleton)skinDirty=true;
   st=next;paint();
 });
 if(st.action){progress=st.seek.progress;time=seekTime(progress);}

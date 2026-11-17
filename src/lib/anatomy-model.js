@@ -3,6 +3,7 @@ import { MUSCLES as muscleData } from '../data/anatomy.js';
 import { smoothMuscleSeam, updateDeformedNormals } from './muscle-surface.js';
 import { buildClavicle, buildManubrium, claviclePoint, CLAVICLE_SC, CLAVICLE_AC, ACROMION_CONTACT } from './clavicle.js';
 import { buildArmBones, CARPALS, ARM_INSERTIONS } from './arm-bones.js';
+import { createAxialSkeleton } from './axial-skeleton.js';
 
 export const POSE_KEYS=['shFlex','shAbd','shHoriz','shRot','elbow','shrug','trunk','hipFlex','hipAbd','knee','ankle','tiptoe','thighA','shinB','tilt'];
 export const REST_POSE=Object.freeze({...Object.fromEntries(POSE_KEYS.map(k=>[k,0])),shAbd:11});
@@ -134,6 +135,7 @@ const sphereGeo=new THREE.SphereGeometry(1,28,18);
 const baseMat=new THREE.MeshStandardMaterial({color:0xd6c6b2,roughness:.7,metalness:0,side:THREE.DoubleSide});
 const boneMat=new THREE.MeshStandardMaterial({color:0xece4d6,roughness:.55,side:THREE.DoubleSide});
 const pickables=[];
+const axial=createAxialSkeleton(boneMat);body.add(axial.group);
 function place(mesh,segName,s,x,y,z,rx,ry,rz){
   mesh.position.set(s*x,y,z).sub(piv[segName]);
   mesh.rotation.set(rad(rx||0),s*rad(ry||0),s*rad(rz||0));
@@ -834,6 +836,17 @@ function skinAll({visibleOnly=false}={}){
       seg[k].getWorldQuaternion(SQ[k]??=new THREE.Quaternion());
     }
   }
+  // One rigid frame per vertebra (never per-vertex stretch). The same torso
+  // blend as the muscles keeps the new bones registered to existing actions.
+  if(['root','lumbar','thorax'].some(k=>changedAt[k]===skinVersion))axial.update(center=>{
+    const [A,B,w]=torsoW(center[1]),c=piv[depth[B]>=depth[A]?B:A];
+    const a=c.clone().sub(piv[A]).applyMatrix4(SM[A]);
+    const b=c.clone().sub(piv[B]).applyMatrix4(SM[B]);
+    const qa=SQ[A],qb=SQ[B],sign=qa.dot(qb)<0?-1:1;
+    const rotation=new THREE.Quaternion(qa.x*(1-w)+qb.x*w*sign,qa.y*(1-w)+qb.y*w*sign,qa.z*(1-w)+qb.z*w*sign,qa.w*(1-w)+qb.w*w*sign).normalize();
+    const translation=a.lerp(b,w).sub(c.clone().applyQuaternion(rotation));
+    return new THREE.Matrix4().compose(translation,rotation,new THREE.Vector3(1,1,1));
+  });
   for(const P of parts){
     if(visibleOnly&&!P.mesh.visible)continue;
     const rebuilt=P.d.dyn&&shapeChanged(P);
@@ -860,7 +873,7 @@ function skinAll({visibleOnly=false}={}){
 
 /* ---------- 蒙皮的底层：躯干、锁骨、髌骨与髌韧带 ---------- */
 makePart({t:'torso',name:'abdominal-underlayer',y0:.825,y1:1.30,interiorCover:true,mid:true,stops:[[0,'T'],[1,'T']]},baseMat);
-makePart({t:'torso',y0:1.30,y1:1.6,mid:true,stops:[[0,'T'],[1,'T']]},baseMat);
+makePart({t:'torso',name:'thoracic-underlayer',y0:1.30,y1:1.6,mid:true,stops:[[0,'T'],[1,'T']]},baseMat);
 makePart({t:'clavicle',name:'clavicle',bone:true,geometry:buildClavicle(),dyn:{ref:'thorax',clavicle:true}},boneMat);
 makePart({t:'manubrium',name:'manubrium',bone:true,mid:true,geometry:buildManubrium(),seg:'thorax'},boneMat);
 makePart({t:'t',bone:true,P:[[.095,.54,.054],[.095,.505,.06],[.095,.47,.052],[.095,.43,.044]],w:.027,d:.012,tau:.55,t0:0,t1:.3,ax:[.095,0],
@@ -1166,6 +1179,10 @@ function applyPose(p,side){
 }
 
 const interiorCovers=pickables.filter(mesh=>parts.some(p=>p.geo===mesh.geometry&&p.d.interiorCover));
-const setDepthMode=deep=>{for(const mesh of interiorCovers)mesh.visible=!deep;};
-return { body, seg, piv, parts, pickables, MUSCLES, C_TEND, applyPose, skinAll, setCol, setDepthMode, sphereGeo, baseMat, boneMat };
+const torsoCovers=parts.filter(p=>p.d.t==='torso').map(p=>p.mesh);
+const setDepthMode=(deep,skeleton=false)=>{
+  for(const mesh of torsoCovers)mesh.visible=!skeleton;
+  for(const mesh of interiorCovers)mesh.visible=!deep&&!skeleton;
+};
+return { body, seg, piv, parts, pickables, MUSCLES, axial, C_TEND, applyPose, skinAll, setCol, setDepthMode, sphereGeo, baseMat, boneMat };
 }

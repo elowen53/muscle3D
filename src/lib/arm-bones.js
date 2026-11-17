@@ -102,7 +102,7 @@ export function armBoneField(name, x, y, z) {
 
 // Shared tetrahedral edges produce a closed, indexed surface; smooth union
 // avoids seams between the shaft, tubercles and articular ends.
-function surface(field, min, max, spacing = .0018) {
+export function surface(field, min, max, spacing = .0018) {
   const count = min.map((v, i) => Math.ceil((max[i] - v) / spacing) + 1)
   const [nx, ny, nz] = count, step = min.map((v,i) => (max[i] - v) / (count[i] - 1))
   const values = new Float32Array(nx * ny * nz), positions = [], indices = [], edges = new Map()
