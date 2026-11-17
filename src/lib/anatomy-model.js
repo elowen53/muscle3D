@@ -199,27 +199,35 @@ function wAt(st,v,y){
 }
 
 /* 片状 / 扇形肌：起点边 O → 止点边 I（可选中间边 M 让纤维呈弧形），沿表面铺开并带厚度 */
-function buildSheet(d){
-  const nu=Math.ceil((d.nu||10)*1.5),nv=Math.ceil((d.nv||12)*1.5),ax=d.ax||[0,0],t0=d.t0??.08,t1=d.t1??.08,G=[],R={b:[],o:[],tend:[],v:[],uv:[],idx:[]};
-  // A range splits one continuous surface into separately selectable muscle heads.
-  // Geometry, thickness and edge normals still sample the same parent curves.
-  const surfaceU=u=>d.range?d.range[0]+u*(d.range[1]-d.range[0]):u;
-  const pointAt=(u,v)=>{
+function sheetPoint(d,u,v){
     const O=crv(d.O,clamp(u)),I=crv(d.I,clamp(u)),M=d.M&&crv(d.M,clamp(u)),p=[0,0,0];
     const path=d.path&&d.path(clamp(u),v);
     for(let k=0;k<3;k++)p[k]=path?path[k]:M?2*(v-.5)*(v-1)*O[k]-4*v*(v-1)*M[k]+2*v*(v-.5)*I[k]:O[k]+(I[k]-O[k])*v;
-    if(d.ball&&d.ball.D){   // 绕关节球：整条肌束先朝同一侧平滑弯出（两端附着点不动）
+    if(!d.wrappedPath&&d.ball&&d.ball.D){   // 绕关节球：整条肌束先朝同一侧平滑弯出（两端附着点不动）
       const D=crv(d.ball.D,clamp(u)),t=(v-crv(d.ball.V,clamp(u))[0])/.22,g=Math.exp(-t*t)*sm(v/.06)*sm((1-v)/.06);
       p[0]+=D[0]*g;p[1]+=D[1]*g;p[2]+=D[2]*g;}
-    if(d.wrap!==false)wrapPt(p,.003);if(d.ball)wrapBall(p,d.ball,nrm(crv(d.ball.E,clamp(u))));return p;
+    if(!d.wrappedPath){if(d.wrap!==false)wrapPt(p,.003);if(d.ball)wrapBall(p,d.ball,nrm(crv(d.ball.E,clamp(u))));}return p;
+}
+function buildSheet(d){
+  const nu=Math.ceil((d.nu||10)*1.5),nv=Math.ceil((d.nv||12)*1.5),ax=d.ax||[0,0],t0=d.t0??.08,t1=d.t1??.08,G=[],R={b:[],o:[],tend:[],v:[],uv:[],idx:[]};
+  // Put a vertex row exactly on each sliding junction. Otherwise a triangle
+  // straddles tendon and belly and its chord makes the measured tendon stretch.
+  const materialV=j=>{
+    if(!d.dyn?.fixedTendons)return j/nv;
+    const a=Math.round(t0*nv),b=Math.round((1-t1)*nv);
+    return j<=a?t0*j/(a||1):j>=b?1-t1+t1*(j-b)/(nv-b||1):t0+(1-t0-t1)*(j-a)/(b-a);
   };
+  // A range splits one continuous surface into separately selectable muscle heads.
+  // Geometry, thickness and edge normals still sample the same parent curves.
+  const surfaceU=u=>d.range?d.range[0]+u*(d.range[1]-d.range[0]):u;
+  const pointAt=(u,v)=>sheetPoint(d,u,v);
   for(let i=0;i<=nu;i++){
     const u=surfaceU(i/nu);
-    for(let j=0;j<=nv;j++)G.push(pointAt(u,j/nv));
+    for(let j=0;j<=nv;j++)G.push(pointAt(u,materialV(j)));
   }
   const id=(i,j)=>i*(nv+1)+j,N=(nu+1)*(nv+1),top=[],bot=[];
   for(let i=0;i<=nu;i++)for(let j=0;j<=nv;j++){
-    const u=i/nu,v=j/nv,p=G[id(i,j)];
+    const u=i/nu,v=materialV(j),p=G[id(i,j)];
     const sharedEdge=d.range&&(i===0||i===nu);
     const a=sharedEdge?pointAt(surfaceU(u)+.002,v):G[id(Math.min(nu,i+1),j)],b=sharedEdge?pointAt(surfaceU(u)-.002,v):G[id(Math.max(0,i-1),j)],c=G[id(i,Math.min(nv,j+1))],e=G[id(i,Math.max(0,j-1))];
     const ref=nrm([p[0]-ax[0],0,p[2]-ax[1]]);
@@ -237,6 +245,7 @@ function buildSheet(d){
     /* eu：两侧边缘保留的厚度比例（与相邻肌束相接的一侧不收薄到 0，避免出现缝隙） */
     const ea=d.eu?Math.asin(d.eu[0]*d.eu[0])/Math.PI:0,eb=d.eu?Math.asin(d.eu[1]*d.eu[1])/Math.PI:0;
     const crossU=d.range?surfaceU(u):ea+u*(1-ea-eb);
+    if(d.fibreScale)hm*=tend+(1-tend)*d.fibreScale(surfaceU(u));
     const h=d.T*Math.pow(Math.sin(Math.PI*crossU),.5)*Math.pow(Math.min(1,v/.1,(1-v)/.1),.6)*(1-.5*tend)*hm;
     const backH=backHm===undefined?h:d.T*Math.pow(Math.sin(Math.PI*crossU),.5)*Math.pow(Math.min(1,v/.1,(1-v)/.1),.6)*(1-.5*backTend)*backHm;
     if(backHm===undefined)backTend=tend;
@@ -334,6 +343,58 @@ function xf(pr,w,x,y,z,out,i){
 }
 /* 跨肩、跨髋的大肌肉：不做旋转蒙皮，而是每帧把止点（随肱骨 / 股骨移动）换算回躯干坐标，
    按“起点 → 止点”重新铺出纤维并贴合体表，这样手臂张开时肌肉是被拉直、拉长，而不是被掀起来 */
+function arcSamples(Q){
+  const cum=[0];for(let k=1;k<Q.length;k++)cum.push(cum[k-1]+Math.hypot(...Q[k].map((x,m)=>x-Q[k-1][m])));
+  const length=cum[cum.length-1];
+  return{length,at:v=>{
+    const t=clamp(v)*length;let j=1;while(j<Q.length-1&&cum[j]<t)j++;
+    const f=(t-cum[j-1])/((cum[j]-cum[j-1])||1);return Q[j-1].map((x,k)=>x+(Q[j][k]-x)*f);
+  }};
+}
+/* 扇形肌逐纤维保留两端腱长。v 追踪静止材料位置，肌腱交界随肌腹伸缩滑动。
+   肌片横向宽度也随姿态变化，故按表面积补偿厚度，而不是套用管状肌的半径平方律。 */
+function fixedTendonSheet(rest,current){
+  const a0=rest.t0??.08,a1=rest.t1??.08,belly0=1-a0-a1,nu=Math.ceil((rest.nu||10)*1.5),curves=new Map(),scales=new Map();
+  const reference=rest.restFibres??=new Map(),areas=rest.restFibreAreas??=new Map();
+  const fibre=(u,neutral=false)=>{
+    u=clamp(u);const cache=neutral?reference:curves;
+    if(!cache.has(u)){
+      const shape=neutral?rest:current,curve=arcSamples(Array.from({length:65},(_,j)=>sheetPoint(shape,u,j/64)));
+      if(neutral)cache.set(u,curve);
+      else{
+        const L0=fibre(u,true).length,L=curve.length,belly=Math.max(.02,L-(a0+a1)*L0);
+        cache.set(u,{length:L,at:v=>{
+          const distance=v<a0?v*L0:v>1-a1?L-(1-v)*L0:a0*L0+(v-a0)/belly0*belly;
+          return curve.at(distance/L);
+        }});
+      }
+    }
+    return cache.get(u);
+  };
+  const area=(u,neutral)=>{
+    // Reuse the adjacent mesh fibres for transverse area instead of building
+    // two extra curves per column on every frame.
+    const i=Math.round(u*nu),lo=Math.max(0,i-1)/nu,hi=Math.min(nu,i+1)/nu,A=fibre(lo,neutral),B=fibre(hi,neutral),C=fibre(u,neutral);
+    let tendon=0,belly=0;
+    for(let j=0;j<24;j++){
+      const v=(j+.5)/24,p=A.at(v),q=B.at(v),c=C.at(j/24),e=C.at((j+1)/24);
+      const jac=Math.hypot(...crs(q.map((x,k)=>(x-p[k])/(hi-lo)),e.map((x,k)=>x-c[k])));
+      const t=sm(Math.max(1-v/a0,1-(1-v)/a1));
+      const weight=jac*Math.pow(Math.min(1,v/.1,(1-v)/.1),.6)*(1-.5*t);
+      tendon+=weight*t;belly+=weight*(1-t);
+    }
+    return{tendon,belly};
+  };
+  return{...current,wrappedPath:true,path:(u,v)=>fibre(u).at(v),fibreScale:u=>{
+    u=clamp(u);
+    if(!scales.has(u)){
+      if(!areas.has(u))areas.set(u,area(u,true));
+      const before=areas.get(u),now=area(u,false);
+      scales.set(u,clamp((before.tendon+before.belly-now.tendon)/(now.belly||1e-9),.45,1.8));
+    }
+    return scales.get(u);
+  }};
+}
 /* 伸肌腱绕铰链关节：近端控制点走样条；最后一段（末个近端点 → 止点）不得穿入半径 r 的关节圆柱，
    屈曲较大时沿圆柱伸侧走“切线–圆弧–切线”。结果按弧长参数化，并给出肌-腱总长，
    供 rebuild 把长度变化全部分配给肌腹（肌腱长度保持不变）。 */
@@ -369,12 +430,7 @@ function hingeWrap(pts,C,n,I0,r,lift){
     for(let k=1;k<end;k++)Q[k]=lift(Q[k]);
     for(let pass=0;pass<2;pass++)for(let k=1;k<end;k++)Q[k]=Q[k].map((x,m)=>.5*x+.25*(Q[k-1][m]+Q[k+1][m]));
   }
-  const cum=[0];for(let k=1;k<Q.length;k++)cum.push(cum[k-1]+Math.hypot(...sub(Q[k],Q[k-1])));
-  const length=cum[cum.length-1];
-  return{length,at:v=>{
-    const t=clamp(v)*length;let j=1;while(j<Q.length-1&&cum[j]<t)j++;
-    const f=(t-cum[j-1])/((cum[j]-cum[j-1])||1);return Q[j-1].map((x,k)=>x+(Q[j][k]-x)*f);
-  }};
+  return arcSamples(Q);
 }
 const _m=new THREE.Matrix4(),_q=new THREE.Quaternion(),_q2=new THREE.Quaternion(),_q3=new THREE.Quaternion(),_p=new THREE.Vector3();
 function rebuild(P){
@@ -568,6 +624,7 @@ function rebuild(P){
       d2.path=v=>point.copy(start).applyQuaternion(rotation.identity().slerp(turn,v)).multiplyScalar(r0+(r1-r0)*v).add(centre).toArray();
     }
   }
+  if(dy.fixedTendons){fill(buildSheet(fixedTendonSheet(d,d2)));return;}
   const kk=clamp(Math.sqrt(P.Lr/(Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])||P.Lr)),.78,dy.kmax||1.4);
   if(d.t==='s')d2.T=d.T*kk;else{d2.w=d.w*kk;d2.d=d.d*kk;}
   if(loftRotation){
@@ -669,9 +726,10 @@ const SHAPES={
  /* 肩袖：起于肩胛骨（随肩胛骨滑动），肌腱包绕肱骨头，止于大、小结节 */
  supra:[tu([S(158,1.463,.012),S(146,1.472,.016),S(134,1.48,.014),[.178,1.482,-.014],[.206,1.47,-.002]],.017,.011,{dyn:CUFF,ax:[.1,.3],t0:.06,t1:.3,nv:20})],
  subscap:[sh([S(122,1.445,.003),S(120,1.4,.003),S(124,1.352,.003)],[[.192,1.452,.03],[.195,1.438,.033],[.197,1.424,.032]],.012,{dyn:CUFF,nu:8,nv:12,t0:.05,t1:.22})],
- // Extra 3 mm of wrap clearance keeps the long sheet's triangle chords outside the head.
+ // The belly guide follows the moving endpoint halfway, so elevation does not
+ // pull a fixed low guide into a hairpin. Retain 3 mm of extra wrap clearance.
  lat:[sh([S(177,1.3),S(177,1.17),S(174,1.04),S(152,.995),S(122,1)],[[.176,1.365,.012],[.177,1.355,.014],[.178,1.345,.016],[.179,1.335,.018],[.18,1.325,.02]],.024,
-   {M:[S(128,1.335,.006),S(122,1.275,.01),S(116,1.21,.01),S(116,1.15,.008),S(114,1.09,.006)],dyn:{ref:'thorax',ins:'uarm',st:TT,ball:HEAD+.003,stableSide:true},nu:14,nv:18,t0:.22,t1:.1})],
+   {M:[S(128,1.335,.006),S(122,1.275,.01),S(116,1.21,.01),S(116,1.15,.008),S(114,1.09,.006)],dyn:{ref:'thorax',ins:'uarm',st:TT,ball:HEAD+.003,stableSide:true,md:true,fixedTendons:true},nu:14,nv:36,t0:.22,t1:.1})],
  teres:[tu([S(147,1.325,.014),[.165,1.358,-.044],[.184,1.37,.008]],.027,.021,{dyn:CUFF,t0:.05,t1:.2,ax:[.1,0]})],
  infra:[sh([S(157,1.437,.011),S(155,1.395,.011),S(152,1.345,.011)],[[.203,1.462,-.026],[.208,1.452,-.03],[.211,1.441,-.032]],.013,
    {M:[S(140,1.447,.016),S(138,1.416,.02),S(137,1.386,.016)],dyn:CUFF,nu:9,nv:14,t0:.05,t1:.22})],
