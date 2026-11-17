@@ -345,7 +345,8 @@ function rebuild(P){
     else if(d.M&&dy.md){   /* 肌腹控制点 = 新的“起点-止点”连线中点 + 静止时的隆起量（随关节转动一半） */
       M2=d.M.map((m,i)=>{const o=d.O[i],r=d.I[i],n=I2[i];
         _p.set((m[0]-(o[0]+r[0])/2)*s,m[1]-(o[1]+r[1])/2,m[2]-(o[2]+r[2])/2).applyQuaternion(_q2);
-        return[(o[0]+n[0])/2+_p.x*s,(o[1]+n[1])/2+_p.y,(o[2]+n[2])/2+_p.z];});
+        const movedO=O2[i];
+        return[(movedO[0]+n[0])/2+_p.x*s,(movedO[1]+n[1])/2+_p.y,(movedO[2]+n[2])/2+_p.z];});
     }else if(d.M&&dy.m)M2=d.M.map(part);
     if(ball){
       /* 仅按“起点-止点”连线铺面时，手臂一摆动连线就会穿过关节球。
@@ -425,8 +426,19 @@ const sh=(O,I,T,o)=>({t:'s',O,I,T,...o}), tu=(P,w,d,o)=>({t:'t',P,w,d,...o});
 const TH_ARM=[[0,'thorax'],[.7,'thorax'],[1,'uarm']],DELT=[[0,'girdle'],[.2,'girdle'],[.75,'uarm'],[1,'uarm']],TT=[[0,'T'],[1,'T']];
 const HEAD=.043,ARMD={ref:'thorax',ins:'uarm'},ARMB={...ARMD,ball:HEAD},CUFF={...ARMB,org:'scap'},ONSCAP={ref:'thorax',ins:'scap'},ARM={ax:[.2,0]},LEG={ax:[.095,0]};
 const SHAPES={
- pec_stern:[sh([S(3,1.425),S(3,1.35),S(5,1.275),S(24,1.235)],[[.208,1.37,.03],[.207,1.35,.034],[.206,1.33,.036],[.205,1.315,.037]],.03,{dyn:ARMB,nu:12,nv:14,t0:.05,t1:.14})],
- pec_clav:[sh([.04,.24,.48].map(t=>clavicleAttachment(t,-.005,.004)),[[.208,1.33,.04],[.207,1.31,.04],[.206,1.295,.04]],.024,{dyn:{...ARMB,clavOrigins:3},t1:.12})],
+ /* 胸大肌：锁骨内侧半 → 胸骨上部 → 胸肋部构成连续扇形起点边。
+    两部分共用分界纤维及其厚度，避免独立收边留下露出胸壁的楔形缺口。
+    保留分区拾取；此处近似肌腹连续性，不模拟止点腱的完整双层扭转。 */
+ ...(()=>{
+   const O=[...[.48,.25,.04].map(t=>clavicleAttachment(t,-.005,.004)),S(3,1.425),S(3,1.35),S(5,1.275),S(24,1.235)];
+   const I=[[.208,1.395,.034],[.208,1.382,.034],[.208,1.37,.034],[.208,1.36,.034],[.207,1.345,.035],[.206,1.33,.036],[.205,1.315,.037]];
+   // Drape the belly over the anterior chest, rather than radially projecting a
+   // straight chord from the more posterior clavicle through the thorax.
+   const M=O.map((o,i)=>[(o[0]+I[i][0])/2,(o[1]+I[i][1])/2,.105]);
+   const head=(a,b)=>[sh(O,I,.028,{M,range:[a,b],dyn:{...ARMB,clavOrigins:3,md:true,m:.3},nu:12,nv:18,t0:.05,t1:.14,
+     mod:u=>({h:1-.06*Math.exp(-Math.pow((a+u*(b-a)-1/3)/.035,2)),t:0})})];
+   return {pec_clav:head(0,1/3),pec_stern:head(1/3,1)};
+ })(),
  pec_minor:[sh([S(34,1.375,.002),S(38,1.335,.002),S(43,1.295,.002)],[[.163,1.458,.034],[.166,1.455,.036],[.169,1.452,.036]],.013,{stops:[[0,'thorax'],[.6,'thorax'],[1,'girdle']],t1:.15})],
  serratus:[0,1,2,3].map(i=>{const y=1.335-i*.04;return sh([S(52+i*4,y+.014,.002),S(52+i*4,y-.014,.002)],[S(92,y+.046,.002),S(92,y+.02,.002)],.014,{seg:'thorax',nu:4,nv:8,t0:.03,t1:.03});}),
  /* 三角肌：三束共用一张较薄的肩部包覆曲面，按连续区间分开选取。
