@@ -77,6 +77,28 @@ function wrapPt(p,h){               // 把落入躯干内部的点推到表面�
   const f=Math.pow(Math.pow(Math.abs(p[0]/a),TN)+Math.pow(Math.abs(p[2]/b),TN),1/TN),need=r/f+h;
   if(r<need){p[0]*=need/r;p[2]*=need/r;}
 }
+/* S 的逆运算：点 → [绕身体的角度(弧度，0=正前), 离开体表的高度] */
+function unS(p){
+  const [a,bf,bb]=tprof(p[1]),b=p[2]>=0?bf:bb,r=Math.hypot(p[0],p[2])||1e-9;
+  const f=Math.pow(Math.pow(Math.abs(p[0]/a),TN)+Math.pow(Math.abs(p[2]/b),TN),1/TN)||1e-9;
+  const sx=Math.pow(Math.abs(p[0]/f/a),TN/2)*Math.sign(p[0]),cz=Math.pow(Math.abs(p[2]/f/b),TN/2)*Math.sign(p[2]);
+  return[Math.atan2(sx,cz),r-r/f];
+}
+/* 肩胛骨随肩带运动（肩胛胸壁关节）：肩胛骨不是绕一根轴在空中刚性转动，而是贴着胸廓滑动。
+   把背部体表展开成平面（横向 = 沿体表的弧长，纵向 = 高度），肩胛骨在这张展开图里绕肩带转轴上回旋 ang、
+   上提 lift，再贴回体表；靠近盂肱关节的部分（关节盂、肩峰、喙突）与锁骨外端一起随肩带刚性运动，两者平滑过渡。
+   p 为左侧静止位置，返回胸廓坐标系中的当前位置。 */
+const SCAP_R=.125,SCAP_Q=SCAP_R*rad(180-132),SCAP_X=.13,SCAP_Y=1.43;
+function scapAt(p,ang,lift){
+  if(!ang&&!lift)return p.slice();
+  const c=Math.cos(ang),sn=Math.sin(ang),dx=p[0]-SCAP_X,dy=p[1]-SCAP_Y;
+  const rigid=[SCAP_X+dx*c-dy*sn,SCAP_Y+dx*sn+dy*c+lift,p[2]],w=sm((.165-p[0])/.06);
+  if(w<=0)return rigid;
+  const [th,h]=unS(p),dq=SCAP_R*(Math.PI-th)-SCAP_Q;
+  const g=S(180-(SCAP_Q+dq*c-dy*sn)/SCAP_R*180/Math.PI,SCAP_Y+dq*sn+dy*c+lift,h);
+  return[g[0]*w+rigid[0]*(1-w),g[1]*w+rigid[1]*(1-w),g[2]*w+rigid[2]*(1-w)];
+}
+
 /* 关节球（肱骨头 / 股骨头）包绕：跨关节的肌肉必须从球面外侧绕过去，而不是抄近路穿过关节。
    ball={c:球心,r:需保持的半径}。球面外 BALL_SOFT 以内平滑过渡，避免贴球处出现折痕。 */
 const BALL_SOFT=.003;
@@ -271,9 +293,19 @@ function xf(pr,w,x,y,z,out,i){
 const _m=new THREE.Matrix4(),_q=new THREE.Quaternion(),_q2=new THREE.Quaternion(),_q3=new THREE.Quaternion(),_p=new THREE.Vector3();
 function rebuild(P){
   const d=P.d,dy=d.dyn,s=P.s,sd=x=>(x==='root'||x==='lumbar'||x==='thorax')?x:x+(s>0?'L':'R');
-  const ref=sd(dy.ref),ins=sd(dy.ins),c=piv[ins];
+  const fill=R=>{for(let i=0,j=0;i<P.n;i++,j+=3){
+    P.b[j]=R.b[j]*s;P.b[j+1]=R.b[j+1];P.b[j+2]=R.b[j+2];P.o[j]=R.o[j]*s;P.o[j+1]=R.o[j+1];P.o[j+2]=R.o[j+2];
+    const [A,B,w]=wAt(P.st,R.v[i],R.b[j+1]);P.pr[i]=P.pairOf(A,B);P.w[i]=w;}};
+  /* 肩胛骨当前相对胸廓的上回旋角与上提量（取自肩带骨段） */
+  const G=seg[sd('girdle')],ang=Math.abs(G.rotation.z),lift=G.position.y-(piv.girdleL.y-piv.thorax.y);
+  const scapNow=p=>scapAt(p,ang,lift);
+  if(dy.scap){   /* 肩胛骨本身：所有控制点都随肩胛骨滑动 */
+    fill(d.t==='s'?buildSheet({...d,O:d.O.map(scapNow),I:d.I.map(scapNow)}):buildTube({...d,P:d.P.map(scapNow)}));return;
+  }
+  const ref=sd(dy.ref),onScap=dy.ins==='scap',ins=onScap?ref:sd(dy.ins),c=piv[ins];
   _m.copy(SM[ref]).invert();
-  const toRef=p=>{_p.set(p[0]*s,p[1],p[2]).sub(c).applyMatrix4(SM[ins]).applyMatrix4(_m).add(piv[ref]);return[_p.x*s,_p.y,_p.z];};
+  /* 止点：随肱骨 / 股骨运动的换算回参考骨段；止于肩胛骨的（菱形肌、肩胛提肌）随肩胛骨滑动 */
+  const toRef=onScap?scapNow:p=>{_p.set(p[0]*s,p[1],p[2]).sub(c).applyMatrix4(SM[ins]).applyMatrix4(_m).add(piv[ref]);return[_p.x*s,_p.y,_p.z];};
   _q.copy(SQ[ref]).invert().multiply(SQ[ins]);
   /* 肌腹只跟随骨干的摆动；绕骨干长轴的旋转（肩内 / 外旋）只卷动止点，不应把肌腹从关节球上拧开 */
   if(_q.y*_q.y+_q.w*_q.w>1e-8){_q3.set(0,_q.y,0,_q.w).normalize().invert();_q.multiply(_q3);}
@@ -284,25 +316,27 @@ function rebuild(P){
   /* 肌束相对关节球所在的一侧：静止时的方位随骨干摆动一半 */
   if(ball)_q3.set(0,0,0,1).slerp(_q,.5);
   const sideOf=p=>{_p.set((p[0]-c0[0])*s,p[1]-c0[1],p[2]-c0[2]).applyQuaternion(_q3).normalize();return[_p.x*s,_p.y,_p.z];};
+  const fromScap=dy.org==='scap';   /* 起于肩胛骨的肌肉（肩袖、大圆肌）：起点随肩胛骨滑动 */
   let d2,a,b;
   if(d.t==='s'){
-    const I2=d.I.map(toRef);let M2=d.M;
-    if(d.M&&dy.md){   /* 肌腹控制点 = 新的“起点-止点”连线中点 + 静止时的隆起量（随关节转动一半） */
+    const O2=fromScap?d.O.map(scapNow):d.O,I2=d.I.map(toRef);let M2=d.M;
+    if(d.M&&fromScap)M2=d.M.map((m,i)=>{const o=scapNow(m),n=toRef(m),t=dy.mi??.35;return[o[0]+(n[0]-o[0])*t,o[1]+(n[1]-o[1])*t,o[2]+(n[2]-o[2])*t];});
+    else if(d.M&&dy.md){   /* 肌腹控制点 = 新的“起点-止点”连线中点 + 静止时的隆起量（随关节转动一半） */
       M2=d.M.map((m,i)=>{const o=d.O[i],r=d.I[i],n=I2[i];
         _p.set((m[0]-(o[0]+r[0])/2)*s,m[1]-(o[1]+r[1])/2,m[2]-(o[2]+r[2])/2).applyQuaternion(_q2);
         return[(o[0]+n[0])/2+_p.x*s,(o[1]+n[1])/2+_p.y,(o[2]+n[2])/2+_p.z];});
     }else if(d.M&&dy.m)M2=d.M.map(part);
     if(ball){
-      /* 根因修复：仅按“起点-止点”连线铺面时，手臂一摆动连线就会穿过关节球。
+      /* 仅按“起点-止点”连线铺面时，手臂一摆动连线就会穿过关节球。
          这里让每条肌束的肌腹控制点留在它静止时所在的那一侧（随关节转动一半），并保持在球面之外。 */
       const side=d.M||d.O.map((o,i)=>[(o[0]+d.I[i][0])/2,(o[1]+d.I[i][1])/2,(o[2]+d.I[i][2])/2]);
       ball.E=side.map(sideOf);
-      M2=(M2||d.O.map((o,i)=>[(o[0]+I2[i][0])/2,(o[1]+I2[i][1])/2,(o[2]+I2[i][2])/2])).map((m,i)=>liftOut(m,ball,ball.E[i],ball.r+.002));
+      M2=(M2||O2.map((o,i)=>[(o[0]+I2[i][0])/2,(o[1]+I2[i][1])/2,(o[2]+I2[i][2])/2])).map((m,i)=>liftOut(m,ball,ball.E[i],ball.r+.002));
       /* 每条肌束整体朝同一侧绕开：取该肌束离球心最近的一点所在的方向（绷紧的带子就是朝这一侧滑出去的），
          穿得越深越偏向解剖上的那一侧，相邻肌束之间连续过渡 */
       ball.V=[];ball.D=[];
       ball.E=ball.E.map((e,i)=>{
-        const O=d.O[i],Mi=M2[i],I=I2[i];let best=1e9,q=e,vb=.5;
+        const O=O2[i],Mi=M2[i],I=I2[i];let best=1e9,q=e,vb=.5;
         for(let j=0;j<=24;j++){const v=j/24,x=[0,0,0];
           for(let k=0;k<3;k++)x[k]=2*(v-.5)*(v-1)*O[k]-4*v*(v-1)*Mi[k]+2*v*(v-.5)*I[k]-ball.c[k];
           const l=Math.hypot(x[0],x[1],x[2]);if(l<best){best=l;vb=v;q=l>1e-6?[x[0]/l,x[1]/l,x[2]/l]:e;}}
@@ -310,15 +344,17 @@ function rebuild(P){
         /* 该肌束整体弯出的幅度：把最深的一点带回球面，逐点修正就只剩很小的量 */
         const A=Math.max(0,ball.r-best);ball.V.push([vb,0,0]);ball.D.push([E[0]*A,E[1]*A,E[2]*A]);return E;});
     }
-    d2={...d,I:I2,M:M2,ball};a=crv(d.O,.5);b=crv(d2.I,.5);}
-  else{const n=d.P.length,k=dy.n||1;if(ball)ball.E=[sideOf(crv(d.P,.5))];d2={...d,ball,P:d.P.map((p,i)=>i>=n-k?toRef(p):(dy.m&&i>0?part(p):p))};a=d2.P[0];b=d2.P[n-1];}
+    d2={...d,O:O2,I:I2,M:M2,ball};a=crv(O2,.5);b=crv(I2,.5);}
+  else{
+    const n=d.P.length,k=dy.n||1;if(ball)ball.E=[sideOf(crv(d.P,.5))];
+    d2={...d,ball,P:d.P.map((p,i)=>{
+      if(i>=n-k)return toRef(p);
+      if(fromScap){const o=scapNow(p),e=toRef(p),t=i/(n-1);return[o[0]+(e[0]-o[0])*t,o[1]+(e[1]-o[1])*t,o[2]+(e[2]-o[2])*t];}
+      return dy.m&&i>0?part(p):p;})};
+    a=d2.P[0];b=d2.P[n-1];}
   const kk=clamp(Math.sqrt(P.Lr/(Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])||P.Lr)),.78,dy.kmax||1.4);
   if(d.t==='s')d2.T=d.T*kk;else{d2.w=d.w*kk;d2.d=d.d*kk;}
-  const R=d.t==='s'?buildSheet(d2):buildTube(d2);
-  for(let i=0,j=0;i<P.n;i++,j+=3){
-    P.b[j]=R.b[j]*s;P.b[j+1]=R.b[j+1];P.b[j+2]=R.b[j+2];P.o[j]=R.o[j]*s;P.o[j+1]=R.o[j+1];P.o[j+2]=R.o[j+2];
-    const [A,B,w]=wAt(P.st,R.v[i],R.b[j+1]);P.pr[i]=P.pairOf(A,B);P.w[i]=w;
-  }
+  fill(d.t==='s'?buildSheet(d2):buildTube(d2));
 }
 function skinAll(){
   body.updateMatrixWorld(true);
@@ -348,11 +384,22 @@ makePart({t:'torso',mid:true,stops:[[0,'T'],[1,'T']]},baseMat);
 makePart({t:'t',bone:true,P:[[.015,1.468,.058],[.07,1.476,.062],[.13,1.483,.035],[.186,1.489,0]],w:.011,d:.011,tau:1,stops:[[0,'thorax'],[1,'girdle']]},boneMat);
 makePart({t:'t',bone:true,P:[[.095,.54,.054],[.095,.505,.06],[.095,.47,.052],[.095,.43,.044]],w:.027,d:.012,tau:.55,t0:0,t1:.3,ax:[.095,0],
   stops:[[0,'hip'],[.2,'hip'],[.7,'knee'],[1,'knee']]},boneMat);
+/* 肩胛骨：贴在胸廓背面第 2–7 肋的三角形骨板，随肩带上回旋 / 上提时沿胸廓滑动（见 scapAt）。
+   内侧缘距脊柱约 7 cm；肩胛冈自内侧缘斜向外上，延续为悬在肱骨头上方的肩峰，与锁骨外端相接；
+   关节盂朝外承接肱骨头；喙突向前伸出，供胸小肌、喙肱肌、肱二头肌短头附着。 */
+const SCAP={ref:'thorax',scap:true},scapBone=d=>makePart({...d,bone:true,dyn:SCAP},boneMat);
+scapBone({t:'s',T:.005,nu:9,nv:9,           /* 骨板：内侧缘（上角 → 下角）→ 外侧缘（盂上 → 盂下 → 下角） */
+  O:[S(161,1.474,.005),S(158,1.447,.005),S(155,1.39,.005),S(151,1.318,.005)],
+  I:[[.148,1.468,-.03],[.166,1.446,-.014],[.16,1.402,-.04],S(146,1.312,.005)]});
+scapBone({t:'t',P:[S(158,1.447,.011),S(146,1.452,.016),S(132,1.462,.018),[.168,1.48,-.045],[.187,1.489,-.027]],w:.006,d:.013,tau:1,nv:18});   /* 肩胛冈 */
+scapBone({t:'t',P:[[.182,1.487,-.033],[.197,1.491,-.014],[.2,1.492,.004],[.189,1.49,.019]],w:.005,d:.017,tau:1,ax:[.15,0]});               /* 肩峰 */
+scapBone({t:'t',P:[[.146,1.434,-.032],[.159,1.432,-.019],[.168,1.431,-.008]],w:.017,d:.01,tau:1,ax:[.16,-.3]});                              /* 肩胛颈与关节盂 */
+scapBone({t:'t',P:[[.152,1.464,-.018],[.156,1.474,.006],[.166,1.461,.032]],w:.008,d:.008,tau:1,ax:[.1,0]});                                  /* 喙突 */
 
 /* ---------- 各肌肉的形状（左侧，自动镜像到右侧） ---------- */
 const sh=(O,I,T,o)=>({t:'s',O,I,T,...o}), tu=(P,w,d,o)=>({t:'t',P,w,d,...o});
 const TH_ARM=[[0,'thorax'],[.7,'thorax'],[1,'uarm']],DELT=[[0,'girdle'],[.2,'girdle'],[.75,'uarm'],[1,'uarm']],TT=[[0,'T'],[1,'T']];
-const HEAD=.043,ARMD={ref:'thorax',ins:'uarm'},ARMB={...ARMD,ball:HEAD},ARM={ax:[.2,0]},LEG={ax:[.095,0]};
+const HEAD=.043,ARMD={ref:'thorax',ins:'uarm'},ARMB={...ARMD,ball:HEAD},CUFF={...ARMB,org:'scap'},ONSCAP={ref:'thorax',ins:'scap'},ARM={ax:[.2,0]},LEG={ax:[.095,0]};
 const SHAPES={
  pec_stern:[sh([S(3,1.425),S(3,1.35),S(5,1.275),S(24,1.235)],[[.208,1.37,.03],[.207,1.35,.034],[.206,1.33,.036],[.205,1.315,.037]],.03,{dyn:ARMB,nu:12,nv:14,t0:.05,t1:.14})],
  pec_clav:[sh([[.025,1.462,.066],[.06,1.468,.066],[.105,1.473,.052]],[[.208,1.33,.04],[.207,1.31,.04],[.206,1.295,.04]],.024,{dyn:ARMB,t1:.12})],
@@ -368,16 +415,25 @@ const SHAPES={
    return {delt_ant:head(0,.35),delt_mid:head(.35,.65),delt_post:head(.65,1)};
  })(),
  trap:[sh([[.012,1.6,-.05],[.012,1.555,-.056],[.012,1.515,-.066]],[[.125,1.483,.022],[.165,1.491,0],[.188,1.491,-.02]],.022,{M:[[.05,1.565,-.02],[.075,1.53,-.04],[.095,1.505,-.06]],stops:[[0,'thorax'],[.45,'thorax'],[1,'girdle']]}),
-   sh([S(178,1.505),S(178,1.46),S(178,1.415)],[[.188,1.489,-.024],S(127,1.466,.004),S(150,1.448,.004)],.018,{t0:.1,stops:[[0,'thorax'],[.6,'thorax'],[1,'girdle']]}),
-   sh([S(178,1.41),S(178,1.31),S(178,1.225)],[S(150,1.446,.004),S(153,1.44,.004),S(156,1.432,.004)],.014,{seg:'thorax',t0:.12})],
- rhomboid:[sh([S(177,1.5,.016),S(177,1.41,.016)],[S(157,1.435,.012),S(151,1.335,.012)],.014,{seg:'thorax',t0:.1})],
- supra:[tu([S(156,1.47,.002),[.13,1.494,-.04],[.196,1.48,-.004]],.022,.014,{dyn:ARMB,ax:[.1,.3],t1:.25})],
+   sh([S(178,1.505),S(178,1.46),S(178,1.415)],[[.188,1.489,-.024],S(127,1.466,.004),S(150,1.448,.004)],.018,{t0:.1,dyn:ONSCAP}),
+   sh([S(178,1.41),S(178,1.31),S(178,1.225)],[S(150,1.446,.004),S(153,1.44,.004),S(156,1.432,.004)],.014,{dyn:ONSCAP,t0:.12})],
+ /* 菱形肌：小菱形肌（C7–T1 → 肩胛冈根部）与大菱形肌（T2–T5 → 内侧缘至下角），纤维斜向外下，止点随肩胛骨滑动 */
+ rhomboid:[sh([S(178,1.522,.012),S(178,1.502,.012)],[S(160,1.464,.01),S(158,1.448,.01)],.009,{dyn:ONSCAP,nu:4,nv:10,t0:.1,t1:.06,eu:[0,.7]}),
+   sh([S(178,1.497,.012),S(178,1.452,.012),S(178,1.405,.012)],[S(157,1.442,.01),S(154,1.385,.01),S(151,1.325,.01)],.011,{dyn:ONSCAP,nu:8,nv:10,t0:.1,t1:.06,eu:[.7,0]})],
+ levator:[tu([S(118,1.59,.003),S(142,1.535,.006),S(161,1.476,.009)],.011,.008,{dyn:ONSCAP,tau:.5,t0:.05,t1:.12})],
+ /* 肩袖：起于肩胛骨（随肩胛骨滑动），肌腱包绕肱骨头，止于大、小结节 */
+ supra:[tu([S(158,1.463,.012),S(146,1.472,.016),S(134,1.48,.014),[.178,1.482,-.014],[.206,1.47,-.002]],.017,.011,{dyn:CUFF,ax:[.1,.3],t0:.06,t1:.3,nv:20})],
+ subscap:[sh([S(122,1.445,.003),S(120,1.4,.003),S(124,1.352,.003)],[[.192,1.452,.03],[.195,1.438,.033],[.197,1.424,.032]],.012,{dyn:CUFF,nu:8,nv:12,t0:.05,t1:.22})],
  lat:[sh([S(177,1.3),S(177,1.17),S(174,1.04),S(152,.995),S(122,1)],[[.176,1.365,.012],[.177,1.355,.014],[.178,1.345,.016],[.179,1.335,.018],[.18,1.325,.02]],.024,
    {M:[S(128,1.335,.006),S(122,1.275,.01),S(116,1.21,.01),S(116,1.15,.008),S(114,1.09,.006)],dyn:{ref:'thorax',ins:'uarm',st:TT,ball:HEAD},nu:14,nv:18,t0:.22,t1:.1})],
- teres:[tu([S(143,1.322,.014),[.168,1.36,-.042],[.184,1.37,.008]],.027,.021,{dyn:ARMB,t0:.05,t1:.2,ax:[.1,0]})],
- infra:[sh([S(156,1.425,.002),S(153,1.39,.002),S(149,1.362,.002)],[[.198,1.452,-.027],[.202,1.444,-.029],[.205,1.436,-.03]],.009,{dyn:ARMB,t1:.2})],
- teres_minor:[tu([S(140,1.355,.01),[.172,1.4,-.052],[.208,1.428,-.036]],.016,.013,{dyn:ARMB,ax:[.1,0],t1:.2})],
- erector:[tu([S(172,.985,.004),S(169,1.08,.008),S(169,1.2,.008),S(169,1.34,.002),S(172,1.47,0)],.036,.015,{stops:TT,t0:.1,t1:.1,tau:.4,g:.7,nv:28})],
+ teres:[tu([S(147,1.325,.014),[.165,1.358,-.044],[.184,1.37,.008]],.027,.021,{dyn:CUFF,t0:.05,t1:.2,ax:[.1,0]})],
+ infra:[sh([S(157,1.437,.011),S(155,1.395,.011),S(152,1.345,.011)],[[.203,1.462,-.026],[.208,1.452,-.03],[.211,1.441,-.032]],.013,
+   {M:[S(140,1.447,.016),S(138,1.416,.02),S(137,1.386,.016)],dyn:CUFF,nu:9,nv:14,t0:.05,t1:.22})],
+ teres_minor:[tu([S(142,1.368,.012),[.165,1.402,-.056],[.21,1.428,-.036]],.015,.012,{dyn:CUFF,ax:[.1,0],t1:.22})],
+ /* 竖脊肌三柱：棘肌（贴棘突）、最长肌（中间、最粗）、髂肋肌（外侧，向上逐节止于肋角） */
+ erector:[tu([S(176,1.1,.003),S(176,1.24,.006),S(176,1.38,.006),S(176,1.475,.002)],.011,.009,{stops:TT,t0:.1,t1:.1,tau:.4,nv:22}),
+   tu([S(173,.975,.004),S(171,1.08,.01),S(170,1.21,.01),S(169,1.35,.007),S(170,1.47,.003),S(166,1.545,.002)],.021,.016,{stops:TT,t0:.08,t1:.14,tau:.4,g:.7,nv:32}),
+   tu([S(167,.985,.004),S(164,1.07,.009),S(162,1.19,.008),S(161,1.31,.005),S(162,1.435,.002)],.017,.012,{stops:TT,t0:.08,t1:.12,tau:.4,g:.75,nv:28})],
  biceps:[tu([[.185,1.455,.03],[.2,1.36,.04],[.2,1.25,.046],[.2,1.15,.03],[.208,1.09,.012]],.035,.031,{...ARM,t0:.18,t1:.16,stops:[[0,'girdle'],[.12,'uarm'],[.82,'uarm'],[1,'elbow']]})],
  coraco:[tu([[.17,1.455,.03],[.18,1.38,.018],[.186,1.3,.01]],.017,.014,{...ARM,stops:[[0,'girdle'],[.3,'uarm'],[1,'uarm']]})],
  brachialis:[tu([[.222,1.27,.012],[.226,1.2,.022],[.206,1.12,.024],[.195,1.085,.012]],.03,.02,{...ARM,stops:[[0,'uarm'],[.7,'uarm'],[1,'elbow']]})],
