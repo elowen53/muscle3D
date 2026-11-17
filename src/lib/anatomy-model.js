@@ -476,7 +476,10 @@ const SHAPES={
     肩峰附近保持圆弧，肌腹贴近上臂并逐渐收拢，避免曲线隆起与额外厚度叠成块状护肩。 */
  ...(()=>{
    const O=[...[.66,.84,1].map(t=>clavicleAttachment(t,-.002,.007)),[.201,1.49,0],[.188,1.488,-.022],S(127,1.462,.005),S(150,1.447,.005)];
-   const M=[[.154,1.412,.05],[.189,1.417,.055],[.224,1.414,.036],[.239,1.409,0],[.222,1.407,-.035],[.192,1.398,-.055],S(128,1.398,.01)];
+   // Anterior border descends lateral to the pectoral rim, then covers its
+   // humeral attachment. Keep the proximal clavicular triangle and distinct
+   // insertions; the two muscle bellies are not fused across the groove.
+   const M=[[.190,1.412,.100],[.210,1.417,.080],[.224,1.414,.036],[.239,1.409,0],[.222,1.407,-.035],[.192,1.398,-.055],S(128,1.398,.01)];
    const I=[[.219,1.295,.013],[.223,1.289,.009],[.226,1.284,.004],[.228,1.28,0],[.226,1.284,-.004],[.223,1.289,-.009],[.219,1.295,-.013]];
    const head=(a,b)=>[sh(O,I,.016,{M,range:[a,b],wrap:false,dyn:{ref:'girdle',ins:'uarm',clavOrigins:3,m:.5,kmax:1.08,ball:HEAD},ax:[.185,0],nu:10,nv:14,t0:.04,t1:.14})];
    return {delt_ant:head(0,.35),delt_mid:head(.35,.65),delt_post:head(.65,1)};
