@@ -214,8 +214,8 @@ function buildSheet(d){
   // straddles tendon and belly and its chord makes the measured tendon stretch.
   const materialV=j=>{
     if(!d.dyn?.fixedTendons)return j/nv;
-    const a=Math.round(t0*nv),b=Math.round((1-t1)*nv);
-    return j<=a?t0*j/(a||1):j>=b?1-t1+t1*(j-b)/(nv-b||1):t0+(1-t0-t1)*(j-a)/(b-a);
+    const a=Math.round(t0*nv),b=Math.round((1-t1)*nv),natural=d.naturalParam||0;
+    return (j<=a?t0*j/(a||1):j>=b?1-t1+t1*(j-b)/(nv-b||1):t0+(1-t0-t1)*(j-a)/(b-a))*(1-natural)+j/nv*natural;
   };
   // A range splits one continuous surface into separately selectable muscle heads.
   // Geometry, thickness and edge normals still sample the same parent curves.
@@ -246,8 +246,9 @@ function buildSheet(d){
     const ea=d.eu?Math.asin(d.eu[0]*d.eu[0])/Math.PI:0,eb=d.eu?Math.asin(d.eu[1]*d.eu[1])/Math.PI:0;
     const crossU=d.range?surfaceU(u):ea+u*(1-ea-eb);
     if(d.fibreScale)hm*=tend+(1-tend)*d.fibreScale(surfaceU(u));
-    const h=d.T*Math.pow(Math.sin(Math.PI*crossU),.5)*Math.pow(Math.min(1,v/.1,(1-v)/.1),.6)*(1-.5*tend)*hm;
-    const backH=backHm===undefined?h:d.T*Math.pow(Math.sin(Math.PI*crossU),.5)*Math.pow(Math.min(1,v/.1,(1-v)/.1),.6)*(1-.5*backTend)*backHm;
+    if(d.thicknessU)hm*=d.thicknessU(surfaceU(u));
+    const h=d.T*Math.pow(Math.sin(Math.PI*crossU),.5)*Math.pow(Math.min(1,v/.1,(1-v)/(d.insertionFade??.1)),.6)*(1-.5*tend)*hm;
+    const backH=backHm===undefined?h:d.T*Math.pow(Math.sin(Math.PI*crossU),.5)*Math.pow(Math.min(1,v/.1,(1-v)/(d.insertionFade??.1)),.6)*(1-.5*backTend)*backHm;
     if(backHm===undefined)backTend=tend;
     top.push({p,o:[n[0]*h,n[1]*h,n[2]*h],tend,v,u});bot.push({p,o:[-n[0]*backH*.3,-n[1]*backH*.3,-n[2]*backH*.3],tend:backTend,v,u});
   }
@@ -346,7 +347,7 @@ function xf(pr,w,x,y,z,out,i){
 function arcSamples(Q){
   const cum=[0];for(let k=1;k<Q.length;k++)cum.push(cum[k-1]+Math.hypot(...Q[k].map((x,m)=>x-Q[k-1][m])));
   const length=cum[cum.length-1];
-  return{length,at:v=>{
+  return{length,samples:Q,at:v=>{
     const t=clamp(v)*length;let j=1;while(j<Q.length-1&&cum[j]<t)j++;
     const f=(t-cum[j-1])/((cum[j]-cum[j-1])||1);return Q[j-1].map((x,k)=>x+(Q[j][k]-x)*f);
   }};
@@ -363,9 +364,14 @@ function fixedTendonSheet(rest,current){
       if(neutral)cache.set(u,curve);
       else{
         const L0=fibre(u,true).length,L=curve.length,belly=Math.max(.02,L-(a0+a1)*L0);
+        // natural>0 hands the material coordinate back to the path's own
+        // parameter (see dy.drape): the lofted fan is not an arc-length surface.
+        const natural=current.naturalParam||0,samples=curve.samples;
         cache.set(u,{length:L,at:v=>{
-          const distance=v<a0?v*L0:v>1-a1?L-(1-v)*L0:a0*L0+(v-a0)/belly0*belly;
-          return curve.at(distance/L);
+          const distance=v<a0?v*L0:v>1-a1?L-(1-v)*L0:a0*L0+(v-a0)/belly0*belly,p=curve.at(distance/L);
+          if(!natural)return p;
+          const t=clamp(v)*(samples.length-1),j=Math.min(samples.length-2,Math.floor(t)),q=samples[j].map((x,k)=>x+(samples[j+1][k]-x)*(t-j));
+          return p.map((x,k)=>x+(q[k]-x)*natural);
         }});
       }
     }
@@ -374,7 +380,9 @@ function fixedTendonSheet(rest,current){
   const area=(u,neutral)=>{
     // Reuse the adjacent mesh fibres for transverse area instead of building
     // two extra curves per column on every frame.
-    const i=Math.round(u*nu),lo=Math.max(0,i-1)/nu,hi=Math.min(nu,i+1)/nu,A=fibre(lo,neutral),B=fibre(hi,neutral),C=fibre(u,neutral);
+    // Heads split from one parent surface (range) sample a fixed parent-space
+    // neighbourhood, so both sides of their shared edge get the same thickness.
+    const i=Math.round(u*nu),lo=rest.range?Math.max(0,u-.02):Math.max(0,i-1)/nu,hi=rest.range?Math.min(1,u+.02):Math.min(nu,i+1)/nu,A=fibre(lo,neutral),B=fibre(hi,neutral),C=fibre(u,neutral);
     let tendon=0,belly=0;
     for(let j=0;j<24;j++){
       const v=(j+.5)/24,p=A.at(v),q=B.at(v),c=C.at(j/24),e=C.at((j+1)/24);
@@ -534,6 +542,8 @@ function rebuild(P){
   const toRef=onScap?scapNow:p=>{_p.set(p[0]*s,p[1],p[2]).sub(c).applyMatrix4(SM[ins]).applyMatrix4(_m).add(piv[ref]);return[_p.x*s,_p.y,_p.z];};
   _q.copy(SQ[ref]).invert().multiply(SQ[ins]);
   const loftRotation=dy.rotatingLoft?new THREE.Quaternion(_q.x,s*_q.y,s*_q.z,_q.w):null;
+  const swing=Math.acos(clamp(1-2*(_q.x*_q.x+_q.z*_q.z),-1,1))/rad(1);   /* 止点骨段相对参考骨段的抬起角（不含绕长轴的旋转） */
+  const behind=-_p.set(0,-1,0).applyQuaternion(_q).z;                    /* 骨干指向身后的分量（后伸时为正） */
   /* 肌腹只跟随骨干的摆动；绕骨干长轴的旋转（肩内 / 外旋）只卷动止点，不应把肌腹从关节球上拧开 */
   if(_q.y*_q.y+_q.w*_q.w>1e-8){_q3.set(0,_q.y,0,_q.w).normalize().invert();_q.multiply(_q3);}
   _q2.set(0,0,0,1).slerp(_q,dy.m||0);
@@ -544,10 +554,63 @@ function rebuild(P){
   if(ball)_q3.set(0,0,0,1).slerp(_q,.5);
   const sideOf=p=>{_p.set((p[0]-c0[0])*s,p[1]-c0[1],p[2]-c0[2]).applyQuaternion(_q3).normalize();return[_p.x*s,_p.y,_p.z];};
   const fromScap=dy.org==='scap';   /* 起于肩胛骨的肌肉（肩袖、大圆肌）：起点随肩胛骨滑动 */
-  let d2,a,b;
+  let d2,a,b,thicknessU,insertionFade,naturalParam;
   if(d.t==='s'){
     const O2=fromScap?d.O.map(scapNow):dy.clavOrigins?d.O.map((p,i)=>i<dy.clavOrigins?fromClavicle(p):p):d.O;
-    const I2=d.I.map((p,i)=>i<(dy.clavInsertions||0)?fromClavicle(p):toRef(p));let M2=d.M;
+    const I2=d.I.map((p,i)=>i<(dy.clavInsertions||0)?fromClavicle(p):toRef(p));let M2=d.M,drape;
+    if(d.M&&dy.drape){
+      /* 绷紧的扇形肌：每条纤维各自从起点拉向止点，只保留越过胸壁所需的弧度（外加静止时的肌腹隆起，
+         随跨度缩短而减小）。弧度方向固定在胸廓上，不随肱骨转动，所以手臂摆动时纤维不会被甩成帐篷。 */
+      const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],span=(a,b)=>Math.hypot(...sub(a,b));
+      const need=(a,b)=>{
+        let h=0;
+        for(const v of [.2,.35,.5,.65,.8]){const p=a.map((x,k)=>x+(b[k]-x)*v),q=p.slice();wrapPt(q,.003);h=Math.max(h,span(p,q)/(4*v*(1-v)));}
+        return h;
+      };
+      const rest=d.drapeRest??=d.M.map((m,i)=>{
+        const D=m.map((x,k)=>x-(d.O[i][k]+d.I[i][k])/2),h=Math.hypot(...D)||1e-9;
+        return{dir:D.map(x=>x/h),mound:h-need(d.O[i],d.I[i]),span:span(d.O[i],d.I[i])};
+      });
+      // Past about 90 degrees of elevation the insertion crest points against the
+      // origin edge and a ruled fan would cross itself. Converge the fibres on
+      // the middle of the crest instead, as they bundle into one tendon.
+      const perp=(w,axis)=>{const k=dot(w,axis);return[w[0]-k*axis[0],w[1]-k*axis[1],w[2]-k*axis[2]];};
+      const w=sub(I2[I2.length-1],I2[0]),aligned=dot(nrm(perp(sub(d.I[d.I.length-1],d.I[0]),nrm(sub(crv(d.I,.5),crv(d.O,.5))))),perp(w,nrm(sub(crv(I2,.5),crv(O2,.5)))))/(Math.hypot(...w)||1);
+      const footprint=1-(1-(dy.drapeFootprint??.35))*sm(-aligned/.8),Ic=crv(I2,.5);
+      // The more the crest turns away from the origin edge, the longer the run over
+      // which the shell thins into the twisting tendon.
+      insertionFade=.1+.4*(1-clamp(aligned));
+      const I3=footprint<1?I2.map(p=>p.map((x,k)=>Ic[k]+footprint*(x-Ic[k]))):I2;
+      const M3=d.M.map((m,i)=>{
+        const r=rest[i],h=Math.max(0,need(O2[i],I3[i])+r.mound*Math.min(1,span(O2[i],I3[i])/r.span));
+        return O2[i].map((x,k)=>(x+I3[i][k])/2+r.dir[k]*h);
+      });
+      /* 起点边与止点边转到同一直线上时（如外展 90° 的锁骨部），纤维会叠成一条线、失去肌腹宽度。
+         真实肌束此时仍是有横截面的一束：让相邻纤维在肌腹中段保持静止时的横向间距，两端附着点不动。 */
+      const gap=(O,I,M,i)=>{
+        const fibre=nrm(sub(I[i],O[i]).map((x,k)=>x+I[i+1][k]-O[i+1][k])),across=crs(fibre,rest[i].dir.map((x,k)=>x+rest[i+1].dir[k]));
+        const l=Math.hypot(...across);if(l<.4)return null;
+        const e=across.map(x=>x/l);return{e,a:dot(sub(M[i+1],M[i]),e)};
+      };
+      const widths=d.drapeWidths??=d.M.slice(1).map((m,i)=>gap(d.O,d.I,d.M,i));
+      const push=widths.map((w0,i)=>{
+        const now=w0&&gap(O2,I3,M3,i);if(!now)return[0,0,0];
+        const sign=Math.sign(w0.a),deficit=Math.max(0,(dy.drapeWidth??.8)*Math.abs(w0.a)-now.a*sign);
+        return now.e.map(x=>x*sign*deficit);
+      });
+      // Only the leading drapeGaps fibre intervals can collapse this way (the
+      // clavicular head). The top border stays put, the bundle spreads away from
+      // it, and the displacement fades out over the next three fibres.
+      const gaps=dy.drapeGaps??push.length,anchor=dy.drapeAnchor??0,shift=M3.map(()=>[0,0,0]);
+      for(let i=anchor-1;i>=0;i--)shift[i]=shift[i+1].map((x,k)=>x-push[i][k]);
+      for(let i=anchor+1;i<M3.length;i++)shift[i]=i<=gaps?shift[i-1].map((x,k)=>x+push[i-1][k]):shift[gaps].map(x=>x*Math.max(0,1-(i-gaps)/3));
+      // The spacing holds along the whole belly and closes only into the two
+      // attachments; a mid-belly bump alone leaves knife-edged ends.
+      drape=(u,v)=>{
+        const O=crv(O2,u),M=crv(M3,u),I=crv(I3,u),w=crv(shift,u),g=sm(v/.08)*sm((1-v)/.15);
+        return O.map((x,k)=>2*(v-.5)*(v-1)*x-4*v*(v-1)*M[k]+2*v*(v-.5)*I[k]+w[k]*g);
+      };
+    }
     if(d.M&&fromScap)M2=d.M.map((m,i)=>{const o=scapNow(m),n=toRef(m),t=dy.mi??.35;return[o[0]+(n[0]-o[0])*t,o[1]+(n[1]-o[1])*t,o[2]+(n[2]-o[2])*t];});
     else if(d.M&&dy.md){   /* 肌腹控制点 = 新的“起点-止点”连线中点 + 静止时的隆起量（随关节转动一半） */
       M2=d.M.map((m,i)=>{const o=d.O[i],r=d.I[i],n=I2[i];
@@ -585,6 +648,21 @@ function rebuild(P){
         return [spread.x,spread.y,spread.z].map((x,k)=>x+a*Oc[k]+b*Mc[k]+c*Ic[k]+(1-v)*(moved[k]-Oc[k]-originOffset[k]));
       };
     }
+    if(drape){
+      /* dy.drape=[a,b]（抬起角，度）：a 以下完全使用绷紧路径；超过水平后止点嵴与起点边反向，
+         直纹扇面会自相交叉，故在 a–b 之间过渡到旋转放样路径（及其随抬高变薄的壳厚）。
+         过渡只取决于姿态，同一母曲面切出的各肌头因此始终相接。 */
+      // Behind the body the taut fan leaves the underside of the joint open,
+      // so extension hands over to the lofted path as well.
+      const [from,to]=dy.drape,other=path,w=other?Math.max(sm((swing-from)/(to-from)),sm((behind-.2)/.4)):0;
+      if(w<1)path=(u,v)=>{
+        const p=drape(u,v);if(w<=0)return p;
+        const q=other(u,v);return p.map((x,k)=>x+(q[k]-x)*w);
+      };
+      const taper=1+(-.985*sm((swing-60)/115))*w;
+      thicknessU=()=>taper;naturalParam=w;
+      if(insertionFade)insertionFade=.1+(insertionFade-.1)*(1-w);
+    }
     if(ball){
       /* 仅按“起点-止点”连线铺面时，手臂一摆动连线就会穿过关节球。
          这里让每条肌束的肌腹控制点留在它静止时所在的那一侧（随关节转动一半），并保持在球面之外。 */
@@ -606,7 +684,7 @@ function rebuild(P){
         /* 该肌束整体弯出的幅度：把最深的一点带回球面，逐点修正就只剩很小的量 */
         const A=Math.max(0,ball.r-best);ball.V.push([vb,0,0]);ball.D.push([E[0]*A,E[1]*A,E[2]*A]);return E;});
     }
-    d2={...d,O:O2,I:I2,M:M2,ball,path};a=crv(O2,.5);b=crv(I2,.5);}
+    d2={...d,O:O2,I:I2,M:M2,ball,path,thicknessU,insertionFade,naturalParam};a=crv(O2,.5);b=crv(I2,.5);}
   else{
     const n=d.P.length,k=dy.n||1;if(ball)ball.E=[sideOf(crv(d.P,.5))];
     d2={...d,ball,P:d.P.map((p,i)=>{
@@ -693,7 +771,7 @@ const SHAPES={
    // Drape the belly over the anterior chest, rather than radially projecting a
    // straight chord from the more posterior clavicle through the thorax.
    const M=O.map((o,i)=>[(o[0]+I[i][0])/2,(o[1]+I[i][1])/2,.105]);
-   const head=(a,b)=>[sh(O,I,.028,{M,range:[a,b],oriented:true,frontDepth:true,dyn:{...ARMB,clavOrigins:3,md:true,m:.3,rotatingLoft:true,stableSide:true},nu:12,nv:18,t0:.05,t1:.14,
+   const head=(a,b)=>[sh(O,I,.028,{M,range:[a,b],oriented:true,frontDepth:true,dyn:{...ARMB,clavOrigins:3,md:true,m:.3,rotatingLoft:true,drape:[85,115],drapeGaps:2,stableSide:true,fixedTendons:true},nu:12,nv:18,t0:.05,t1:.14,
      mod:u=>({h:1-.06*Math.exp(-Math.pow((a+u*(b-a)-1/3)/.035,2)),t:0})})];
    return {pec_clav:head(0,1/3),pec_stern:head(1/3,1)};
  })(),
