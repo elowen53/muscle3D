@@ -63,10 +63,10 @@ export function createMuscleSurface(maxAnisotropy = 1) {
 }
 
 /** UV seams duplicate positions; average their animated normals to hide the join. */
-export function smoothMuscleSeam(geometry, radialSegments) {
+export function smoothMuscleSeam(geometry, radialSegments, vertexCount = geometry.getAttribute('normal').count) {
   const normals = geometry.getAttribute('normal');
   const stride = radialSegments + 1;
-  for (let a = 0; a < normals.count; a += stride) {
+  for (let a = 0; a + radialSegments < vertexCount; a += stride) {
     const b = a + radialSegments;
     const x = normals.getX(a) + normals.getX(b);
     const y = normals.getY(a) + normals.getY(b);
