@@ -695,11 +695,34 @@ const SHAPES={
      {...LEG,name:'semitendinosus',nv:30,t0:.10,t1:.40,tau:.16,pathHipWrap:true,pathStops:[[0,'root'],[.24,'hip'],[.8,'hip'],[1,'knee']]}),
    tu([[.072,.889,-.059],[.058,.80,-.052],[.045,.68,-.057],[.050,.58,-.052],[.063,.489,-.034]],.033,.023,
      {...LEG,name:'semimembranosus',nv:28,g:1.4,t0:.23,t1:.16,pathHipWrap:true,pathStops:[[0,'root'],[.25,'hip'],[.84,'hip'],[1,'knee']]})],
- gastro:[tu([[.075,.535,-.04],[.066,.44,-.056],[.069,.36,-.057],[.085,.28,-.046],[.095,.18,-.04],[.095,.05,-.045]],.04,.03,{...LEG,t1:.5,nv:22,stops:[[0,'hip'],[.1,'knee'],[.92,'knee'],[1,'ankle']]}),
-   tu([[.118,.535,-.04],[.128,.45,-.053],[.125,.38,-.054],[.108,.3,-.046],[.097,.2,-.04]],.036,.028,{...LEG,t1:.3,stops:[[0,'hip'],[.14,'knee'],[1,'knee']]})],
- soleus:[tu([[.105,.45,-.02],[.098,.36,-.028],[.095,.27,-.036],[.095,.17,-.036]],.052,.022,{...LEG,t1:.2,stops:[[0,'knee']]})],
- tib:[tu([[.118,.46,.022],[.122,.38,.034],[.115,.28,.034],[.1,.17,.03],[.078,.07,.04]],.022,.02,{...LEG,t1:.45,stops:[[0,'knee'],[.85,'knee'],[1,'ankle']]})],
- peroneus:[tu([[.142,.46,-.005],[.148,.38,-.008],[.142,.26,-.012],[.128,.14,-.018],[.122,.07,-.02]],.018,.016,{...LEG,t1:.45,stops:[[0,'knee'],[.9,'knee'],[1,'ankle']]})],
+ // Superficial gastrocnemius heads converge with the deeper soleus aponeurosis.
+ // Render their common Achilles once (owned by soleus for picking/deep view).
+ gastro:[
+   tu([[.075,.535,-.04],[.064,.425,-.080],[.069,.35,-.080],[.085,.27,-.066],[.095,.16,-.052]],.035,.027,
+     {...LEG,name:'gastrocnemius-medial',nv:28,t0:.10,t1:.28,pathStops:[[0,'hip'],[.25,'knee'],[1,'knee']]}),
+   tu([[.118,.535,-.04],[.126,.425,-.075],[.125,.375,-.075],[.108,.30,-.063],[.095,.16,-.052]],.029,.024,
+     {...LEG,name:'gastrocnemius-lateral',nv:28,t0:.10,t1:.30,pathStops:[[0,'hip'],[.25,'knee'],[1,'knee']]})],
+ soleus:[
+   tu([[.105,.465,-.036],[.099,.385,-.047],[.095,.28,-.052],[.095,.205,-.053],[.095,.16,-.052]],.052,.020,
+     {...LEG,name:'soleus-belly',nv:28,t0:.06,t1:.13,stops:[[0,'knee']]}),
+   tu([[.095,.16,-.052],[.095,.13,-.059],[.095,.08,-.067],[.095,.04,-.074]],.008,.005,
+     {...LEG,name:'achilles-common',nv:24,tau:1,tendon:true,pathStops:[[0,'knee'],[1/3,'knee'],[1,'ankle']]})],
+ tib:[
+   tu([[.121,.477,.024],[.122,.40,.036],[.118,.31,.043],[.113,.23,.04]],.022,.020,
+     {...LEG,name:'tibialis-anterior-belly',nv:26,t0:.08,t1:.22,stops:[[0,'knee']]}),
+   tu([[.113,.23,.04],[.108,.15,.04],[.095,.10,.046],[.078,.065,.055],[.057,.035,.09]],.003,.0025,
+     {...LEG,name:'tibialis-anterior-tendon',nv:26,tau:1,tendon:true,pathStops:[[0,'knee'],[.5,'knee'],[.75,'ankle'],[1,'ankle']]})],
+ peroneus:[
+   tu([[.137,.475,-.003],[.146,.405,-.008],[.143,.32,-.014],[.139,.235,-.019]],.019,.015,
+     {...LEG,name:'fibularis-longus-belly',nv:26,t0:.06,t1:.22,stops:[[0,'knee']]}),
+   // Longus passes behind the lateral malleolus, then under the cuboid to the medial forefoot.
+   tu([[.139,.235,-.019],[.139,.15,-.026],[.134,.085,-.028],[.14,.05,-.012],[.138,.025,.045],[.11,.006,.066],[.08,.008,.086],[.061,.021,.09]],.003,.0025,
+     {...LEG,name:'fibularis-longus-tendon',nv:36,tau:1,tendon:true,pathStops:[[0,'knee'],[2/7,'knee'],[4/7,'ankle'],[1,'ankle']]}),
+   tu([[.132,.355,.005],[.137,.29,.002],[.135,.215,-.004],[.131,.145,-.012]],.014,.010,
+     {...LEG,name:'fibularis-brevis-belly',nv:24,t0:.08,t1:.22,stops:[[0,'knee']]}),
+   // Brevis is anterior to longus at the malleolus and stays on the lateral foot.
+   tu([[.131,.145,-.012],[.132,.102,-.02],[.135,.072,-.021],[.139,.047,.022],[.135,.030,.084]],.003,.0025,
+     {...LEG,name:'fibularis-brevis-tendon',nv:26,tau:1,tendon:true,pathStops:[[0,'knee'],[.25,'knee'],[.75,'ankle'],[1,'ankle']]})],
 };
 const C_NORMAL=[0xb94b43,0xae423c,0xc15349],C_TEND=0xe9dfcf;
 MUSCLES.forEach((m,idx)=>{
