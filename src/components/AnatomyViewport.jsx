@@ -26,7 +26,7 @@ export function AnatomyViewport({ store }) {
         {muscle.cn}{muscle.alias && <span>{muscle.alias}</span>}
       </div>}
       <div className="stage-footer">
-        {state.skeleton && <div className="model-legend" aria-label="骨骼颜色图例"><span>米白 · 骨骼</span><span>蓝灰 · 软骨 / 盂唇</span></div>}
+        {state.skeleton && <div className="model-legend" aria-label="骨骼颜色图例"><span>米白 · 骨骼</span><span>蓝灰 · 软骨 / 盂唇 / 半月板</span>{state.view.focus==='knee' && <span>浅黄 · 韧带</span>}</div>}
         {state.action && !state.skeleton && <div className="model-legend" aria-label="肌肉颜色图例">
           <span><i className="role-dot ago" />原动肌</span>
           <span><i className="role-dot syn" />协同 / 稳定肌</span>
@@ -42,6 +42,7 @@ export function AnatomyViewport({ store }) {
           <Button variant={state.skeleton ? 'default' : 'outline'} size="sm" aria-pressed={state.skeleton} onClick={() => store.toggleSkeleton()}>骨骼</Button>
           <Button variant="outline" size="sm" onClick={() => store.focusPelvis()}>{state.view.focus==='pelvis'?'全身视图':'骨盆特写'}</Button>
           <Button variant="outline" size="sm" onClick={() => store.focusShoulder()}>{state.view.focus==='shoulder'?'全身视图':'肩部特写'}</Button>
+          <Button variant="outline" size="sm" onClick={() => store.focusKnee()}>{state.view.focus==='knee'?'全身视图':'膝部特写'}</Button>
           <label className="deep-control" htmlFor="deep-layer"><Layers className="size-4" />深层肌
             <Switch id="deep-layer" checked={state.deep} disabled={state.skeleton} onCheckedChange={() => store.toggleDeep()} aria-label="显示深层肌" />
           </label>

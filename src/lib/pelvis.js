@@ -91,7 +91,7 @@ export function pelvisField(x,y,z) {
   return f
 }
 
-const SHAFT=[[.514,.095,0,.021],[.555,.098,-.002,.017],[.68,.115,.007,.012],[.80,.130,-.002,.013],[.88,.135,-.010,.016]]
+const SHAFT=[[.518,.095,.005,.020],[.555,.098,.002,.017],[.68,.115,.007,.012],[.80,.130,-.002,.013],[.88,.135,-.010,.016]]
 export function femurField(x,y,z) {
   let f=Infinity
   for(let i=1;i<SHAFT.length;i++) {
@@ -103,7 +103,15 @@ export function femurField(x,y,z) {
   f=union(f,ell(x,y,z,...FEMUR_LANDMARKS.greaterTrochanter,.014,.020,.016))
   f=union(f,ell(x,y,z,...FEMUR_LANDMARKS.lesserTrochanter,.008,.010,.008))
   f=union(f,capsule(x,y,z,[.131,.865,-.011],FEMUR_LANDMARKS.lesserTrochanter,.008))
-  for(const s of [-1,1])f=union(f,ell(x,y,z,.095+s*.017,.507,-.004,.019,.020,.024))
+  if(y<.56){
+    // Paired rounded posterior condyles leave the intercondylar notch
+    // open. Anteriorly they join at the floor of the patellar groove.
+    for(const s of [-1,1]){
+      f=union(f,ell(x,y,z,.095+s*.019,.500,-.0005,.020,.027,.027),.004)
+      f=union(f,ell(x,y,z,.095+s*.014,.518,.009,.014,.029,.019+(s>0?.002:0)),.005)
+    }
+    f=union(f,ell(x,y,z,.095,.517,.007,.023,.025,.015),.004)
+  }
   // Exact head centre remains the hip pivot through every pose.
   return Math.min(f,Math.hypot(x-PELVIS.hip[0],y-PELVIS.hip[1],z)-PELVIS.headRadius)
 }
@@ -141,7 +149,7 @@ function sacroiliacGeometry() {
 export function buildPelvisBones() {
   if(!templates) {
     const hip=surface(pelvisField,[0,.838,-.085],[.166,1.103,.087],.002)
-    const femur=surface(femurField,[.055,.480,-.048],[.174,.958,.034],.0018)
+    const femur=surface(femurField,[.052,.469,-.048],[.174,.958,.038],.0018)
     const symphysis=surface((x,y,z)=>Math.max(Math.abs(x)-.002,ell(x,y,z,0,.904,.065,.012,.017,.010)),[-.005,.882,.051],[.005,.926,.079],.001)
     const sacroiliac=sacroiliacGeometry()
     templates=[{name:'os-coxae',segment:'root',geometry:hip},{name:'femur',segment:'hip',geometry:femur},{name:'sacroiliac-cartilage',segment:'root',geometry:sacroiliac,cartilage:true},{name:'pubic-symphysis',segment:'root',geometry:symphysis,cartilage:true,mid:true}]

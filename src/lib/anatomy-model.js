@@ -8,6 +8,7 @@ import { buildPelvisBones, PELVIS, PELVIC_LANDMARKS, FEMUR_LANDMARKS, iliacPoint
 import { shoulderKinematics } from './shoulder-kinematics.js';
 import { buildScapula, buildGlenoidLabrum, scapularPoint } from './scapula.js';
 import { cuffSheet } from './rotator-cuff.js';
+import { buildKneeBones, positionPatella, tibialGlide, KNEE, PATELLA, PATELLAR_APEX, TUBEROSITY, FIBULAR_HEAD } from './knee.js';
 
 export const POSE_KEYS=['shFlex','shAbd','shHoriz','shRot','elbow','shrug','trunk','hipFlex','hipAbd','knee','ankle','tiptoe','thighA','shinB','tilt'];
 export const REST_POSE=Object.freeze({...Object.fromEntries(POSE_KEYS.map(k=>[k,0])),shAbd:11});
@@ -43,7 +44,8 @@ for(const [S_,s] of [['L',1],['R',-1]]){
   mk('elbow'+S_,'uarm'+S_,s*.2,1.13,0);
   mk('wrist'+S_,'elbow'+S_,s*.2,.87,0);
   mk('hip'+S_,'root',s*PELVIS.hip[0],PELVIS.hip[1],PELVIS.hip[2]);
-  mk('knee'+S_,'hip'+S_,s*.095,.5,0);
+  mk('knee'+S_,'hip'+S_,s*KNEE[0],KNEE[1],KNEE[2]);
+  mk('patella'+S_,'hip'+S_,s*PATELLA[0],PATELLA[1],PATELLA[2]);
   mk('ankle'+S_,'knee'+S_,s*.095,.08,0);
 }
 
@@ -133,12 +135,6 @@ function ell(spec,mat){
     place(m,sided?sn+(s>0?'L':'R'):sn,s,x,y,z,rx,ry,rz);
   }
 }
-function cyl(sn,x,z,y0,y1,rBot,rTop,mat){
-  for(const [S_,s] of [['L',1],['R',-1]]){
-    const m=new THREE.Mesh(new THREE.CylinderGeometry(rTop,rBot,y1-y0,18),mat||baseMat);
-    place(m,sn+S_,s,x,(y0+y1)/2,z);
-  }
-}
 ell(['thorax',0,1.705,-.005,.078,.098,.095]);ell(['thorax',0,1.655,.028,.062,.085,.068]);ell(['thorax',0,1.665,.098,.011,.02,.012]);
 for(const {name,segment,geometry} of buildArmBones()){
   for(const [side,s] of [['L',1],['R',-1]]){
@@ -160,17 +156,16 @@ for(const [name,x,y,z,sx,sy,sz] of CARPALS)for(const [side,s] of [['L',1],['R',-
 ell(['wrist',.2,.802,.004,.038,.034,.013]);
 [.0,.018,.036,.053].forEach((dx,i)=>ell(['wrist',.174+dx,.728-[.008,0,.003,.014][i],.004,.0082,[.04,.046,.044,.036][i],.0085]));
 ell(['wrist',.243,.8,.014,.0105,.038,.011,0,0,-24]);
-const pelvicCartilageMat=new THREE.MeshStandardMaterial({color:0x94b7bd,roughness:.8});
-for(const {name,segment,geometry,cartilage,mid} of buildPelvisBones()){
+const cartilageMat=new THREE.MeshStandardMaterial({color:0x94b7bd,roughness:.8});
+for(const {name,segment,geometry,cartilage,mid} of [...buildPelvisBones(),...buildKneeBones()]){
   for(const s of mid?[1]:[1,-1]){
     const geo=s===1?geometry:geometry.clone();
     if(s<0){geo.scale(-1,1,1);const indices=geo.index.array;for(let i=0;i<indices.length;i+=3){const a=indices[i];indices[i]=indices[i+1];indices[i+1]=a;}}
-    const mesh=new THREE.Mesh(geo,cartilage?pelvicCartilageMat:boneMat);mesh.name=name+(mid?'':s>0?'L':'R');mesh.userData.bone=name;
+    const mesh=new THREE.Mesh(geo,cartilage?cartilageMat:boneMat);mesh.name=name+(mid?'':s>0?'L':'R');mesh.userData.bone=name;
     place(mesh,segment==='root'?'root':segment+(s>0?'L':'R'),s,0,0,0);
   }
 }
-ell(['knee',.095,.5,0,.046,.044,.046]);cyl('knee',.095,0,.08,.5,.026,.04,boneMat);
-ell(['ankle',.095,.08,0,.034,.034,.036]);ell(['ankle',.095,.04,-.03,.03,.04,.045]);
+ell(['ankle',.095,.04,-.03,.03,.04,.045]);
 ell(['ankle',.095,.04,.055,.04,.036,.09]);ell(['ankle',.095,.022,.14,.044,.022,.04]);
 
 /* ============================================================
@@ -555,7 +550,8 @@ function rebuild(P){
         const target=h<2*soft?rho+h*h/(4*soft):R,b=dot(x,e),t=-b+Math.sqrt(b*b+target*target-rho*rho);
         return p.map((v,k)=>v+e[k]*t);
       };
-      const curve=hingeWrap(path,canon(new THREE.Vector3().setFromMatrixPosition(SM[joint])),dir(1,0,0),
+      const centre=W.femoralWrap?piv[joint].clone().sub(piv[parent]).applyMatrix4(SM[parent]):new THREE.Vector3().setFromMatrixPosition(SM[joint]);
+      const curve=hingeWrap(path,canon(centre),dir(1,0,0),
         canon(new THREE.Vector3(last[0]*s,last[1],last[2]).sub(piv[parent]).applyMatrix4(SM[parent])),W.r,
         W.ball&&lifter(canon(new THREE.Vector3().setFromMatrixPosition(SM[parent])),side(dir(0,-1,0,sd(W.ball.origin)),dir(0,0,-1))));
       d.restCurve??=hingeWrap(d.P,piv[W.joint+'L'].toArray(),[1,0,0],last,W.r,W.ball&&lifter(piv[W.parent+'L'].toArray(),side([0,-1,0],[0,0,-1])));
@@ -583,6 +579,17 @@ function rebuild(P){
     const restLength=d.P.slice(1).reduce((sum,p,i)=>sum+Math.hypot(...p.map((v,k)=>v-d.P[i][k])),0);
     const scale=clamp(Math.sqrt(restLength/length),.8,1.25);
     let wrappedPath;
+    if(d.pathGastrocnemius){
+      // The short proximal tendon curves behind the posterior condyle before
+      // widening into the calf. Keep its femoral origin fixed as the leg moves.
+      const posterior=new THREE.Vector3(0,0,-1).transformDirection(SM[sd('hip')]).transformDirection(inverse);
+      posterior.x*=s;
+      wrappedPath=v=>{
+        const point=crv(path,v),t=v/.032;
+        const offset=.006*t*Math.exp(1-t)*(1-sm(v/.22));
+        return [point[0]+offset*posterior.x,point[1]+offset*posterior.y,point[2]+offset*posterior.z];
+      };
+    }
     if(d.pathFlexorBow){
       // A Bezier centreline has no Catmull-Rom overshoot when flexion brings
       // guide points close together. Preserve both anatomical endpoints.
@@ -870,13 +877,20 @@ function skinAll({visibleOnly=false}={}){
   }
 }
 
-/* ---------- 蒙皮的底层：躯干、锁骨、髌骨与髌韧带 ---------- */
+/* ---------- 蒙皮的底层：躯干、锁骨与膝韧带 ---------- */
 makePart({t:'torso',name:'abdominal-underlayer',y0:.825,y1:1.30,interiorCover:true,mid:true,stops:[[0,'T'],[1,'T']]},baseMat);
 makePart({t:'torso',name:'thoracic-underlayer',y0:1.30,y1:1.6,mid:true,stops:[[0,'T'],[1,'T']]},baseMat);
 makePart({t:'clavicle',name:'clavicle',bone:true,geometry:buildClavicle(),dyn:{ref:'thorax',clavicle:true}},boneMat);
 makePart({t:'manubrium',name:'manubrium',bone:true,mid:true,geometry:buildManubrium(),seg:'thorax'},boneMat);
-makePart({t:'t',bone:true,P:[[.095,.54,.054],[.095,.505,.06],[.095,.47,.052],[.095,.43,.044]],w:.027,d:.012,tau:.55,t0:0,t1:.3,ax:[.095,0],
-  stops:[[0,'hip'],[.2,'hip'],[.7,'knee'],[1,'knee']]},boneMat);
+const ligamentMat=new THREE.MeshStandardMaterial({color:0xe0cda9,roughness:.75,side:THREE.DoubleSide});
+for(const [name,origin,insertion,from,w,d] of [
+  ['patellar-ligament',PATELLAR_APEX,TUBEROSITY,'patella',.011,.0025],
+  ['anterior-cruciate',[.103,.507,-.013],[.093,.471,.011],'hip',.0035,.0025],
+  ['posterior-cruciate',[.086,.506,.007],[.096,.467,-.023],'hip',.004,.003],
+  ['tibial-collateral',[.058,.508,.001],[.075,.418,.001],'hip',.006,.002],
+  ['fibular-collateral',[.132,.507,-.002],FIBULAR_HEAD,'hip',.003,.0025],
+])makePart({t:'t',name,bone:true,P:[origin,insertion],w,d,tau:1,ax:[.095,0],
+  pathStops:[[0,from],[1,'knee']],dyn:{ref:'root'}},ligamentMat);
 // Rigid scapula and fibrocartilaginous glenoid rim share exactly the same frame.
 const SCAP={ref:'thorax',scap:true};
 makePart({name:'scapula',bone:true,geometry:buildScapula(),dyn:SCAP},boneMat);
@@ -887,6 +901,7 @@ makePart({name:'glenoid-labrum',bone:true,geometry:buildGlenoidLabrum(),dyn:SCAP
 const sh=(O,I,T,o)=>({t:'s',O,I,T,...o}), tu=(P,w,d,o)=>({t:'t',P,w,d,...o,...(o?.pathStops?{dyn:{ref:'root',ins:'hip'}}:{})});
 const TH_ARM=[[0,'thorax'],[.7,'thorax'],[1,'uarm']],DELT=[[0,'girdle'],[.2,'girdle'],[.75,'uarm'],[1,'uarm']],TT=[[0,'T'],[1,'T']];
 const HEAD=.043,ARMD={ref:'thorax',ins:'uarm'},ARMB={...ARMD,ball:HEAD},CUFF={...ARMB,org:'scap'},ONSCAP={ref:'thorax',ins:'scap'},ARM={ax:[.2,0]},LEG={ax:[.095,0]};
+const QUAD={...LEG,pathExtensorWrap:{joint:'knee',parent:'hip',r:.040,femoralWrap:true},pathStops:[[0,'hip'],[.75,'hip'],[1,'patella']]};
 // Triceps tendon wraps the posterior distal humerus/trochlea (bone radius ≤ 15 mm plus tendon thickness).
 const TRI={...ARM,nv:24,pathExtensorWrap:{joint:'elbow',parent:'uarm',r:.022}};
 const SHAPES={
@@ -1020,19 +1035,19 @@ const SHAPES={
    [[.145,.928,-.025],[.153,.923,-.012],[.155,.916,.004],[.149,.908,.020]],.019,
    {name:'gluteus-medius',M:[S(129,.984,.010),S(110,.995,.012),S(90,.987,.012),S(72,.972,.008)],
      wrap:false,dyn:{ref:'root',ins:'hip',md:true,m:.3,ball:.065,stableSide:true},nu:16,nv:20,t0:.035,t1:.20,ax:[.095,0]})],
- tfl:[tu([S(64,.995,.004),[.155,.93,.05],[.196,.85,.03],[.214,.72,.014],[.206,.6,.018],[.172,.5,.014],[.15,.465,.012]],.026,.012,{...LEG,t0:.01,t1:.7,tau:.5,nv:24,stops:[[0,'root'],[.1,'root'],[.25,'hip'],[.93,'hip'],[1,'knee']]})],
+ tfl:[tu([S(64,.995,.004),[.155,.93,.05],[.196,.85,.03],[.214,.72,.014],[.206,.6,.018],[.172,.5,.014],[.129,.458,.020]],.026,.012,{...LEG,t0:.01,t1:.7,tau:.5,nv:24,stops:[[0,'root'],[.1,'root'],[.25,'hip'],[.93,'hip'],[1,'knee']]})],
  // Four distinct quadriceps heads converge above/on the patella. The vasti
  // originate on the femur; only rectus has a pelvic origin. Do not pull their
  // patellar attachments onto the tibia when the knee flexes.
- rf:[tu([PELVIC_LANDMARKS.aiis,[.105,.85,.094],[.099,.73,.100],[.096,.61,.084],[.095,.54,.060]],.032,.024,
-   {...LEG,name:'rectus-femoris',nv:26,t0:.13,t1:.22,tau:.25,pathStops:[[0,'root'],[.22,'hip'],[1,'hip']]})],
- vl:[tu([[.15,.905,.002],[.163,.82,.028],[.159,.70,.039],[.140,.60,.048],[.112,.54,.054]],.050,.038,
-   {...LEG,name:'vastus-lateralis',nv:26,t0:.05,t1:.17,stops:[[0,'hip']]})],
- vm:[tu([[.074,.875,.020],[.055,.78,.033],[.044,.67,.049],[.052,.59,.063],[.077,.535,.056]],.039,.032,
-   {...LEG,name:'vastus-medialis',nv:26,g:1.65,t0:.06,t1:.09,stops:[[0,'hip']]})],
- vi:[tu([[.105,.872,.041],[.102,.78,.054],[.098,.67,.058],[.096,.59,.055],[.095,.54,.049]],.047,.027,
-   {...LEG,name:'vastus-intermedius',nv:26,t0:.04,t1:.19,stops:[[0,'hip']]})],
- sartorius:[tu([PELVIC_LANDMARKS.asis,[.1,.88,.096],[.052,.75,.092],[.022,.62,.05],[.036,.52,.002],[.06,.46,.02]],.017,.011,{...LEG,tau:.55,nv:24,stops:[[0,'root'],[.12,'hip'],[.85,'hip'],[1,'knee']]})],
+ rf:[tu([PELVIC_LANDMARKS.aiis,[.105,.85,.094],[.099,.73,.100],[.096,.61,.084],[.095,.536,.040]],.032,.024,
+   {...QUAD,name:'rectus-femoris',nv:26,t0:.13,t1:.22,tau:.25,pathStops:[[0,'root'],[.25,'hip'],[.75,'hip'],[1,'patella']]})],
+ vl:[tu([[.15,.905,.002],[.163,.82,.028],[.159,.70,.039],[.140,.60,.048],[.111,.531,.040]],.050,.038,
+   {...QUAD,name:'vastus-lateralis',nv:26,t0:.05,t1:.17,tau:.12})],
+ vm:[tu([[.074,.875,.020],[.055,.78,.033],[.044,.67,.049],[.052,.59,.063],[.079,.529,.041]],.039,.032,
+   {...QUAD,name:'vastus-medialis',nv:26,g:1.65,t0:.06,t1:.09})],
+ vi:[tu([[.105,.872,.041],[.102,.78,.054],[.098,.67,.058],[.096,.59,.055],[.095,.5365,.034]],.047,.027,
+   {...QUAD,name:'vastus-intermedius',nv:26,t0:.04,t1:.19})],
+ sartorius:[tu([PELVIC_LANDMARKS.asis,[.1,.88,.096],[.052,.75,.092],[.022,.62,.05],[.036,.52,.002],[.066,.455,.025]],.017,.011,{...LEG,tau:.55,nv:24,stops:[[0,'root'],[.12,'hip'],[.85,'hip'],[1,'knee']]})],
  // Adductors are layered fans ending along the femur, not parallel cords
  // all running to the knee. Gracilis alone continues to the pes anserinus.
  add:[
@@ -1054,44 +1069,44 @@ const SHAPES={
    sh([[.026,.918,.043],[.043,.918,.043],[.060,.918,.043]],
      [[.076,.811,-.030],[.075,.832,-.025],[.074,.853,-.018]],.010,
      {name:'pectineus',wrap:false,oriented:true,nu:10,nv:16,dyn:{ref:'root',ins:'hip'},t0:.06,t1:.12,mod:()=>({h:1,t:0,posteriorH:.1})}),
-   tu([[.017,.889,.025],[.018,.79,.015],[.022,.66,.005],[.035,.55,-.012],[.051,.485,-.005],[.061,.452,.018]],.012,.010,
+   tu([[.017,.889,.025],[.018,.79,.015],[.022,.66,.005],[.035,.55,-.012],[.051,.485,-.005],[.064,.454,.023]],.012,.010,
      {...LEG,name:'gracilis',nv:28,tau:.25,t1:.35,pathStops:[[0,'root'],[.18,'hip'],[.78,'hip'],[1,'knee']]})],
  // Long biceps and semitendinosus share an ischial region under maximus;
  // short biceps starts on the femur. Preserve separate lateral/medial tendons.
  bf:[
-   tu([[.064,.881,-.064],[.101,.80,-.077],[.123,.70,-.078],[.137,.59,-.060],[.146,.475,-.020]],.031,.029,
+   tu([[.064,.881,-.064],[.101,.80,-.077],[.123,.70,-.078],[.137,.59,-.060],FIBULAR_HEAD],.031,.029,
      {...LEG,name:'biceps-femoris-long',nv:28,t0:.12,t1:.28,pathHipWrap:true,pathStops:[[0,'root'],[.25,'hip'],[.82,'hip'],[1,'knee']]}),
-   tu([[.127,.76,-.035],[.141,.695,-.043],[.146,.61,-.044],[.146,.545,-.045],[.146,.475,-.020]],.023,.018,
+   tu([[.127,.76,-.035],[.141,.695,-.043],[.146,.61,-.044],[.146,.545,-.045],FIBULAR_HEAD],.023,.018,
      {...LEG,name:'biceps-femoris-short',nv:26,t0:.07,t1:.35,tau:.16,pathStops:[[0,'hip'],[.75,'hip'],[1,'knee']]})],
  semi:[
-   tu([[.061,.881,-.065],[.070,.80,-.087],[.066,.695,-.090],[.047,.59,-.063],[.041,.52,-.036],[.061,.450,.020]],.025,.024,
+   tu([[.061,.881,-.065],[.070,.80,-.087],[.066,.695,-.090],[.047,.59,-.063],[.041,.52,-.036],[.064,.450,.020]],.025,.024,
      {...LEG,name:'semitendinosus',nv:30,t0:.10,t1:.40,tau:.16,pathHipWrap:true,pathStops:[[0,'root'],[.24,'hip'],[.8,'hip'],[1,'knee']]}),
-   tu([[.072,.889,-.059],[.058,.80,-.052],[.045,.68,-.057],[.050,.58,-.052],[.063,.489,-.034]],.033,.023,
+   tu([[.072,.889,-.059],[.058,.80,-.052],[.045,.68,-.057],[.050,.58,-.052],[.070,.460,-.030]],.033,.023,
      {...LEG,name:'semimembranosus',nv:28,g:1.4,t0:.23,t1:.16,pathHipWrap:true,pathStops:[[0,'root'],[.25,'hip'],[.84,'hip'],[1,'knee']]})],
  // Superficial gastrocnemius heads converge with the deeper soleus aponeurosis.
  // Render their common Achilles once (owned by soleus for picking/deep view).
  gastro:[
-   tu([[.075,.535,-.04],[.064,.425,-.080],[.069,.35,-.080],[.085,.27,-.066],[.095,.16,-.052]],.035,.027,
-     {...LEG,name:'gastrocnemius-medial',nv:28,t0:.10,t1:.28,pathStops:[[0,'hip'],[.25,'knee'],[1,'knee']]}),
-   tu([[.118,.535,-.04],[.126,.425,-.075],[.125,.375,-.075],[.108,.30,-.063],[.095,.16,-.052]],.029,.024,
-     {...LEG,name:'gastrocnemius-lateral',nv:28,t0:.10,t1:.30,pathStops:[[0,'hip'],[.25,'knee'],[1,'knee']]})],
+   tu([[.075,.515,-.023],[.064,.425,-.080],[.069,.35,-.080],[.085,.27,-.066],[.095,.16,-.052]],.035,.027,
+     {...LEG,name:'gastrocnemius-medial',nv:28,t0:.14,t1:.28,tau:.12,pathGastrocnemius:true,pathStops:[[0,'hip'],[.25,'knee'],[1,'knee']]}),
+   tu([[.118,.515,-.022],[.126,.425,-.075],[.125,.375,-.075],[.108,.30,-.063],[.095,.16,-.052]],.029,.024,
+     {...LEG,name:'gastrocnemius-lateral',nv:28,t0:.14,t1:.30,tau:.12,pathGastrocnemius:true,pathStops:[[0,'hip'],[.25,'knee'],[1,'knee']]})],
  soleus:[
-   tu([[.105,.465,-.036],[.099,.385,-.047],[.095,.28,-.052],[.095,.205,-.053],[.095,.16,-.052]],.052,.020,
+   tu([[.105,.454,-.028],[.099,.385,-.047],[.095,.28,-.052],[.095,.205,-.053],[.095,.16,-.052]],.052,.020,
      {...LEG,name:'soleus-belly',nv:28,t0:.06,t1:.13,stops:[[0,'knee']]}),
    tu([[.095,.16,-.052],[.095,.13,-.059],[.095,.08,-.067],[.095,.04,-.074]],.008,.005,
      {...LEG,name:'achilles-common',nv:24,tau:1,tendon:true,pathStops:[[0,'knee'],[1/3,'knee'],[1,'ankle']]})],
  tib:[
-   tu([[.121,.477,.024],[.122,.40,.036],[.118,.31,.043],[.113,.23,.04]],.022,.020,
+   tu([[.121,.462,.027],[.122,.40,.036],[.118,.31,.043],[.113,.23,.04]],.022,.020,
      {...LEG,name:'tibialis-anterior-belly',nv:26,t0:.08,t1:.22,stops:[[0,'knee']]}),
    tu([[.113,.23,.04],[.108,.15,.04],[.095,.10,.046],[.078,.065,.055],[.057,.035,.09]],.003,.0025,
      {...LEG,name:'tibialis-anterior-tendon',nv:26,tau:1,tendon:true,pathStops:[[0,'knee'],[.5,'knee'],[.75,'ankle'],[1,'ankle']]})],
  peroneus:[
-   tu([[.137,.475,-.003],[.146,.405,-.008],[.143,.32,-.014],[.139,.235,-.019]],.019,.015,
+   tu([[.140,.454,-.006],[.146,.405,-.008],[.143,.32,-.014],[.139,.235,-.019]],.019,.015,
      {...LEG,name:'fibularis-longus-belly',nv:26,t0:.06,t1:.22,stops:[[0,'knee']]}),
    // Longus passes behind the lateral malleolus, then under the cuboid to the medial forefoot.
    tu([[.139,.235,-.019],[.139,.15,-.026],[.134,.085,-.028],[.14,.05,-.012],[.138,.025,.045],[.11,.006,.066],[.08,.008,.086],[.061,.021,.09]],.003,.0025,
      {...LEG,name:'fibularis-longus-tendon',nv:36,tau:1,tendon:true,pathStops:[[0,'knee'],[2/7,'knee'],[4/7,'ankle'],[1,'ankle']]}),
-   tu([[.132,.355,.005],[.137,.29,.002],[.135,.215,-.004],[.131,.145,-.012]],.014,.010,
+   tu([[.134,.355,-.005],[.137,.29,.002],[.135,.215,-.004],[.131,.145,-.012]],.014,.010,
      {...LEG,name:'fibularis-brevis-belly',nv:24,t0:.08,t1:.22,stops:[[0,'knee']]}),
    // Brevis is anterior to longus at the malleolus and stays on the lateral foot.
    tu([[.131,.145,-.012],[.132,.102,-.02],[.135,.072,-.021],[.139,.047,.022],[.135,.030,.084]],.003,.0025,
@@ -1137,6 +1152,8 @@ function applyPose(p,side){
   if(p.tiptoe>0.001){const k=rad(Math.max(0,p.ankle));
     ry=(.08*Math.cos(k)+.12*Math.sin(k))-.08; rz=.12-(-.08*Math.sin(k)+.12*Math.cos(k));}
   seg.root.rotation.x=T;
+  const closedGlide=tibialGlide(a+b);
+  ry+=closedGlide*Math.sin(b);rz-=closedGlide*Math.cos(b);
   seg.root.position.set(0,.08+Ls*Math.cos(b)+Lt*Math.cos(a)+.05*Math.cos(T)+ry, Ls*Math.sin(b)-Lt*Math.sin(a)+.05*Math.sin(T)+rz);
   seg.lumbar.rotation.x=seg.thorax.rotation.x=rad(p.trunk)*.5;
   shoulderState=shoulderKinematics(p);
@@ -1154,7 +1171,11 @@ function applyPose(p,side){
     const on=(!side||side===S)?1:0;
     const hip=seg['hip'+S];
     hip.rotation.set(...hipRotation(p,s,!!on));
-    seg['knee'+S].rotation.x=(a+b)+on*rad(p.knee);
+    const knee=seg['knee'+S],flexion=(a+b)+on*rad(p.knee),glide=tibialGlide(flexion);
+    knee.rotation.x=flexion;
+    knee.position.copy(piv['knee'+S]).sub(piv['hip'+S]);
+    knee.position.y-=glide*Math.sin(flexion);knee.position.z+=glide*Math.cos(flexion);
+    positionPatella(seg['patella'+S],piv['hip'+S],flexion,s);
     seg['ankle'+S].rotation.x=-b+on*rad(p.ankle);
   }
 }

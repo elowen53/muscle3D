@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { Vector3 } from 'three'
 import { ACTIONS } from '../src/data/anatomy.js'
 import { actionPose, createAnatomyModel, POSE_KEYS } from '../src/lib/anatomy-model.js'
-import { PELVIS } from '../src/lib/pelvis.js'
+import { PELVIS, femurField } from '../src/lib/pelvis.js'
+import { tibiaField, fibulaField, patellaField } from '../src/lib/knee.js'
 import { armBoneField } from '../src/lib/arm-bones.js'
 
 /*
@@ -54,6 +55,17 @@ function nearbyTriangles(reach) {
 function piercedDirections(segment, radius) {
   model.seg[segment].getWorldPosition(centre)
   const toBone=model.seg[segment].matrixWorld.clone().invert(), hit=new Vector3()
+  const side=segment.slice(-1), sign=side==='L'?1:-1
+  const kneeBones=segment.startsWith('knee') && [
+    ['hip',femurField],['knee',tibiaField],['knee',fibulaField],['patella',patellaField],
+  ].map(([frame,field])=>{
+    const name=frame+side, inverse=model.seg[name].matrixWorld.clone().invert()
+    return world=>{
+      hit.copy(world).applyMatrix4(inverse).add(model.piv[name])
+      return field(sign*hit.x,hit.y,hit.z)<-.0008
+    }
+  })
+  const world=new Vector3()
   const triangles = nearbyTriangles(0.3), pierced = []
   for (const [dx, dy, dz] of DIRECTIONS) {
     let below = false, above = false
@@ -72,6 +84,12 @@ function piercedDirections(segment, radius) {
       const distance = (e2x * qx + e2y * qy + e2z * qz) * inv
       if (distance > radius) above = true
       else if (distance > 0 && triangles[i + 9]) {
+        // The knee envelope contains open joint space. Count a muscle hit
+        // only if it is actually inside one of the four moving bones.
+        if(kneeBones){
+          world.set(dx,dy,dz).multiplyScalar(distance).add(centre)
+          if(!kneeBones.some(inside=>inside(world)))continue
+        }
         // The cuff attaches inside the 33 mm soft-tissue envelope, directly
         // on the tubercles. Check its ray hit against the actual bone there.
         if(triangles[i+9]===2 && segment.startsWith('uarm')){

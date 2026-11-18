@@ -66,14 +66,15 @@ test('quadriceps proportions and posterior layering follow the visible anatomica
   }
 })
 
-test('vastus heads stay on the femur and meet the patella rather than following the tibia', () => {
+test('vastus origins follow the femur and their insertions follow the gliding patella', () => {
   pose(REST_POSE)
   const vasti = thighs.filter(p => ['vl', 'vm', 'vi'].includes(p.m.id))
-  const rest = vasti.map(p => p.pos.slice())
+  const rest = vasti.map(p => ringCentre(p, true))
   pose({ ...REST_POSE, knee: 120 })
   vasti.forEach((p, index) => {
-    assert.deepEqual(p.pos, rest[index], p.d.name)
-    const target = attached(p.d.P.at(-1), 'hip', p.s)
+    assert.ok(ringCentre(p).distanceTo(attached(p.d.P[0], 'hip', p.s)) < .001)
+    assert.ok(ringCentre(p, true).distanceTo(rest[index]) > .025)
+    const target = attached(p.d.P.at(-1), 'patella', p.s)
     assert.ok(ringCentre(p, true).distanceTo(target) < .001)
   })
 })
