@@ -55,11 +55,46 @@ test('the whole motion arc is smooth and plane dependent, without a frozen setti
   assert.ok(at(180).upward>=55&&at(180).upward<=65)
   assert.ok(at(150).posteriorTilt>20)
   assert.notEqual(at(90).upward,shoulderKinematics({shFlex:90}).upward)
-  assert.equal(shoulderKinematics({shFlex:-50}).upward,0,'extension is not overhead elevation')
+  assert.ok(shoulderKinematics({shFlex:-50}).upward < at(50).upward,'posterior reach has a smaller upward arc')
   for(const e of [30,60,90,120,150]){
     const eps=.001,left=(at(e).upward-at(e-eps).upward)/eps,right=(at(e+eps).upward-at(e).upward)/eps
     assert.ok(Math.abs(left-right)<.001,'C1 join')
   }
+})
+
+test('the nine shoulder presets drive the expected scapulothoracic motion',()=>{
+  const state=(id,t)=>shoulderKinematics(actionPose(ACTIONS.find(a=>a.id===id),t))
+  const L=SCAPULAR_LANDMARKS
+  for(const [id,direction] of [['sh_flex',1],['sh_abd',1],['sh_add',-1]]){
+    for(let i=1;i<=40;i++){
+      const prev=state(id,(i-1)/40),next=state(id,i/40)
+      assert.ok(direction*(next.upward-prev.upward)>0,id)
+      assert.ok(direction*(next.posteriorTilt-prev.posteriorTilt)>=-1e-9,id)
+    }
+  }
+  assert.ok(state('sh_abd',1).internalDelta<state('sh_abd',0).internalDelta)
+  const start=state('sh_ext',0),middle=state('sh_ext',.6),end=state('sh_ext',1)
+  assert.ok(middle.posteriorTilt>start.posteriorTilt && end.posteriorTilt<middle.posteriorTilt)
+  assert.ok(end.upward>start.upward && end.internalDelta<start.internalDelta)
+  assert.ok(end.point(L.acromion)[1]>start.point(L.acromion)[1])
+  assert.ok(end.point(L.acromion)[2]<start.point(L.acromion)[2])
+  for(const [id,direction] of [['sh_hadd',1],['sh_habd',-1],['sh_ir',1],['sh_er',-1]]){
+    const initial=state(id,0),final=state(id,1)
+    for(let i=1;i<=40;i++){
+      const prev=state(id,(i-1)/40),next=state(id,i/40)
+      assert.ok(direction*(next.internalDelta-prev.internalDelta)>0,id)
+      assert.ok(direction*(next.point(L.medial)[0]-prev.point(L.medial)[0])>0,id)
+      assert.ok(direction*(next.point(L.acromion)[2]-prev.point(L.acromion)[2])>0,id)
+    }
+    if(id==='sh_ir'||id==='sh_er'){
+      assert.ok(Math.abs(final.internalDelta-initial.internalDelta)<15,id)
+      assert.ok(Math.abs(final.upward-initial.upward)<1,id)
+    }
+  }
+  const relaxed=state('shrug',0),shrugged=state('shrug',1)
+  assert.ok(shrugged.point(L.acromion)[1]-relaxed.point(L.acromion)[1]>.025)
+  assert.ok(shrugged.upward>relaxed.upward && shrugged.internalDelta<relaxed.internalDelta)
+  assert.equal(shrugged.elevation,relaxed.elevation)
 })
 
 test('all actions retain rigid scapulae, mirrored meshes, closed SC/AC/GH links and the requested arm orientation',()=>{
@@ -88,18 +123,33 @@ test('all actions retain rigid scapulae, mirrored meshes, closed SC/AC/GH links 
   }
 })
 
-test('rib surfaces remain clear of the moving blade in flexion and abduction',()=>{
+test('rib surfaces clear the scapula in isolated raises and all presets that move the shoulder girdle',()=>{
   const points=[]
-  for(let rib=2;rib<=8;rib++){
-    const vertices=model.axial.group.getObjectByName(`rib-${rib}L`).geometry.attributes.position
+  for(let rib=1;rib<=9;rib++){
+    const geometry=model.axial.group.getObjectByName(`rib-${rib}L`).geometry
+    const vertices=geometry.attributes.position
+    const start=points.length
     for(let i=0;i<vertices.count;i++)points.push(new Vector3().fromBufferAttribute(vertices,i))
+    const index=geometry.index.array
+    for(let i=0;i<index.length;i+=3){
+      points.push(points[start+index[i]].clone().add(points[start+index[i+1]]).add(points[start+index[i+2]]).divideScalar(3))
+    }
   }
-  // Use the rendered flattened rib surface, not a 5 mm sphere around its
-  // centreline (that sphere overestimates rib thickness in several directions).
-  for(const key of ['shAbd','shFlex'])for(let e=0;e<=175;e++){
-    const k=shoulderKinematics({[key]:e}),inv=k.rotation.clone().invert()
-    for(const p of points){const v=p.clone().sub(k.translation).applyQuaternion(inv)
-      assert.ok(scapulaField(v.x,v.y,v.z)>.0001,`${key}/${e}: rib enters scapula`)}
+  const v=new Vector3()
+  function check(pose,label){
+    const k=shoulderKinematics(pose),inv=k.rotation.clone().invert()
+    for(const p of points){
+      v.copy(p).sub(k.translation).applyQuaternion(inv)
+      // Broad phase uses the same rest mesh bounds as the renderer.
+      if(v.x<.025||v.x>.225||v.y<1.285||v.y>1.505||v.z<-.17||v.z>.045)continue
+      assert.ok(scapulaField(v.x,v.y,v.z)>.0001,label)
+    }
+  }
+  for(const key of ['shAbd','shFlex'])for(let e=0;e<=175;e++)check({[key]:e},`${key}/${e}`)
+  const shoulderInputs=['shAbd','shFlex','shRot','shHoriz','shrug']
+  for(const action of ACTIONS){
+    if(!shoulderInputs.some(key=>key in (action.from??{}) || key in action.to))continue
+    for(let i=0;i<=50;i++)check(actionPose(action,i/50),`${action.id}/${i}`)
   }
 })
 

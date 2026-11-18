@@ -38,24 +38,40 @@ export function shoulderKinematics(p) {
   const humerus = new Quaternion().setFromEuler(new Euler(-rad(p.shFlex||0),-rad(p.shHoriz||0),rad(p.shAbd||0),'YZX'))
   const axis = new Vector3(0,-1,0).applyQuaternion(humerus)
   const elevation = Math.acos(clamp(-axis.y,-1,1))*180/Math.PI
-  // Extension does not masquerade as overhead elevation. Horizontal motion
-  // contributes protraction/retraction without introducing a spurious upward arc.
+  // Posterior reach has its own small upward rotation and biphasic tilt.
   const raising = p.shFlex<0 ? Math.abs(p.shAbd||0) : elevation
-  const e=clamp(raising,0,180), f=smooth(e/150)
-  const plane=Math.atan2(Math.max(0,axis.z),Math.abs(axis.x)+1e-9)*180/Math.PI
+  const e=clamp(raising,0,180)
+  const elevationFraction=smooth(e/150)
+  const plane=Math.atan2(Math.max(0,axis.z),Math.max(0,axis.x))*180/Math.PI
   const flexion=smooth(plane/90)
-  const upward=upwardAt(e)*(1-.06*flexion)
-  const posteriorTilt=22*smooth(e/160)
-  const internalDelta=5*flexion*Math.sin(Math.PI*e/180)+(16+2*flexion)*f-5*smooth((e-120)/60)
-    +.12*(p.shHoriz||0)*smooth(e/60)
+  // A forward reach has more protraction than a lateral raise. The elevation
+  // plane loses its meaning with the arm vertical, so its effect fades there.
+  const planeWeight=flexion*Math.sin(rad(e))
+  const horizontal=p.shHoriz||0
+  const overreach=(Math.min(0,horizontal)+Math.max(0,horizontal-90))*smooth(e/60)
+  const extension=clamp(-(p.shFlex||0),0,50)
+  const reachBack=smooth(extension/50)
+  const shrug=clamp(p.shrug||0,-1,1)
+  // The elevation rhythm already includes overhead girdle motion. Couple
+  // isolated shrug and arm-at-side axial rotation most strongly at low angles.
+  const lowArm=1-smooth(e/90)
+  const shrugExcursion=shrug*(.25+.75*lowArm)
+  const axial=clamp(p.shRot||0,-70,90)*lowArm
+  const upward=upwardAt(e)*(1-.06*planeWeight) + 6*reachBack + 12*shrugExcursion
+  const extensionTilt=3*smooth(extension/30) - 5*smooth((extension-30)/20)
+  const posteriorTilt=22*smooth(e/160) + extensionTilt - 2*shrugExcursion
+  const internalDelta=-4*elevationFraction + 16*planeWeight + .18*overreach
+    - 5*reachBack - .08*axial - 4*shrugExcursion
   const rotation=orientation(SHOULDER.internal+internalDelta,SHOULDER.upward+upward,SHOULDER.anteriorTilt-posteriorTilt)
     .multiply(inverseRest)
   // SC elevation, retraction and posterior axial rotation are separate DOFs.
   // Shrug raises the AC along the clavicle sphere, never by stretching the strut.
-  const elevationSC=rad(11*f+16*clamp(p.shrug||0,-1,1))
-  const retractionSC=rad((28-5*flexion)*f-.12*(p.shHoriz||0)*smooth(e/60))
+  const elevationSC=rad(10*elevationFraction + 16*shrugExcursion + 2*reachBack)
+  const retractionSC=rad(21*smooth(e/130) - 13*planeWeight - .16*overreach
+    + 4*reachBack + .06*axial + 5*shrugExcursion)
+  const posteriorRoll=rad(31*smooth(e/120) + 5*shrugExcursion)
   const swing=new Quaternion().setFromEuler(new Euler(0,retractionSC,elevationSC,'YZX'))
-  const clavicleRotation=swing.clone().multiply(new Quaternion().setFromAxisAngle(clavicleAxis,rad(-31*smooth(e/120))))
+  const clavicleRotation=swing.clone().multiply(new Quaternion().setFromAxisAngle(clavicleAxis,-posteriorRoll))
   const ac=clavicleAxis.clone().multiplyScalar(span).applyQuaternion(swing).add(sc)
   const restAC=new Vector3(...CLAVICLE_AC)
   const translation=ac.clone().sub(restAC.clone().applyQuaternion(rotation))

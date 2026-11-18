@@ -1,4 +1,4 @@
-// Sources checked on 2026-11-17. IDs are shared by the content and its audit record.
+// Atlas-wide review date. The shoulder motion references were updated on 2026-11-18.
 export const CONTENT_REVIEW_DATE = '2026-11-17'
 export const ANATOMY_SOURCES = {
   pelvis: { label:'OpenStax A&P 2e §8.3 · 骨盆带与骨盆', kind:'开放教材', url:'https://openstax.org/books/anatomy-and-physiology-2e/pages/8-3-the-pelvic-girdle-and-pelvis' },
@@ -15,6 +15,10 @@ export const ANATOMY_SOURCES = {
   supraspinatus: { label:'Reed 等，2013 · 冈上肌是否独立启动外展？', kind:'肌电研究', url:'https://pubmed.ncbi.nlm.nih.gov/23265661/' },
   shoulderMotion: { label:'Ludewig 等，2009 · 多平面上举的肩复合体运动', kind:'体内运动学研究', url:'https://pmc.ncbi.nlm.nih.gov/articles/PMC2657311/' },
   shoulderRhythm: { label:'Braman 等，2009 · 上举与回落的肩肱节律', kind:'体内运动学研究', url:'https://pubmed.ncbi.nlm.nih.gov/19395283/' },
+  shoulderExtension: { label:'肩后伸过程中的肩胛运动，2024', kind:'坐位运动学研究', url:'https://pubmed.ncbi.nlm.nih.gov/38479149/' },
+  shoulderRotation: { label:'Aliaj 等，2022 · 肩胛与盂肱关节对上臂轴向旋转的贡献', kind:'双平面透视研究', url:'https://pubmed.ncbi.nlm.nih.gov/35367838/' },
+  shoulderReach: { label:'Pain 等，2025 · 功能性伸手时的肩带三维运动', kind:'体内运动学研究', url:'https://pubmed.ncbi.nlm.nih.gov/40620470/' },
+  shoulderShrug: { label:'Peeters 等，2023 · 耸肩、前伸与后缩时的肩带运动', kind:'尸体标本运动学研究', url:'https://doi.org/10.1016/j.jseint.2022.09.014' },
   bench: { label:'Rodríguez-Ridao 等，2020 · 卧推倾角与肌电活动', kind:'肌电研究', url:'https://pubmed.ncbi.nlm.nih.gov/33049982/' },
   triceps: { label:'Maeo 等，2023 · 过顶位与体侧位伸肘训练', kind:'12 周训练研究', url:'https://pubmed.ncbi.nlm.nih.gov/35819335/' },
   hamstrings: { label:'Maeo 等，2021 · 坐姿与俯卧腿弯举', kind:'12 周训练研究', url:'https://pmc.ncbi.nlm.nih.gov/articles/PMC7969179/' },

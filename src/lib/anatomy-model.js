@@ -931,10 +931,10 @@ const SHAPES={
  /* 肩袖：起于肩胛骨（随肩胛骨滑动），肌腱包绕肱骨头，止于大、小结节 */
  supra:[tu([scapularPoint(-.100,.025,-.005),scapularPoint(-.065,.028,-.007),scapularPoint(-.022,.024,-.009),[.184,1.459,-.009],[.220,1.432,-.003]],.017,.011,{dyn:CUFF,ax:[.1,.3],t0:.06,t1:.3,nv:20})],
  subscap:[sh([scapularPoint(-.100,.008,.004),scapularPoint(-.095,-.042,.009),scapularPoint(-.080,-.100,.005)],[[.192,1.452,.03],[.195,1.438,.033],[.197,1.424,.032]],.012,{dyn:CUFF,nu:8,nv:12,t0:.05,t1:.22})],
- // The belly guide follows the moving endpoint halfway, so elevation does not
- // pull a fixed low guide into a hairpin. Retain 3 mm of extra wrap clearance.
+ // Translate the belly guide with the endpoint midpoint and let its offset
+ // follow a small part of humeral swing so the sheet clears the head in flexion.
  lat:[sh([S(177,1.3),S(177,1.17),S(174,1.04),S(152,.995),S(122,1)],[[.176,1.365,.012],[.177,1.355,.014],[.178,1.345,.016],[.179,1.335,.018],[.18,1.325,.02]],.024,
-   {M:[S(128,1.335,.006),S(122,1.275,.01),S(116,1.21,.01),S(116,1.15,.008),S(114,1.09,.006)],dyn:{ref:'thorax',ins:'uarm',st:TT,ball:HEAD+.003,stableSide:true,md:true,fixedTendons:true},nu:14,nv:36,t0:.22,t1:.1})],
+   {M:[S(128,1.335,.006),S(122,1.275,.01),S(116,1.21,.01),S(116,1.15,.008),S(114,1.09,.006)],dyn:{ref:'thorax',ins:'uarm',st:TT,ball:HEAD+.003,stableSide:true,md:true,m:.15,fixedTendons:true},nu:14,nv:36,t0:.22,t1:.1})],
  teres:[tu([scapularPoint(-.080,-.119,-.004),[.165,1.358,-.044],[.184,1.37,.008]],.027,.021,{dyn:CUFF,t0:.05,t1:.2,ax:[.1,0]})],
  infra:[sh([scapularPoint(-.112,-.003,-.004),scapularPoint(-.105,-.050,-.004),scapularPoint(-.082,-.108,-.004)],[[.203,1.462,-.026],[.208,1.452,-.03],[.211,1.441,-.032]],.013,
    {M:[scapularPoint(-.045,-.005,-.010),scapularPoint(-.042,-.035,-.010),scapularPoint(-.035,-.060,-.008)],dyn:CUFF,nu:9,nv:14,t0:.05,t1:.22})],

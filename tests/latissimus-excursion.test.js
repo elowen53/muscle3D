@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Vector3 } from 'three'
+import { Triangle, Vector3 } from 'three'
 import { createAnatomyModel, REST_POSE, actionPose } from '../src/lib/anatomy-model.js'
 import { ACTIONS } from '../src/data/anatomy.js'
 
@@ -35,6 +35,23 @@ function volume(p){
   }
   return Math.abs(volume)
 }
+
+test('latissimus faces clear the humeral head during terminal forward elevation',()=>{
+  const action=ACTIONS.find(a=>a.id==='sh_flex')
+  const triangle=new Triangle(),centre=new Vector3(),closest=new Vector3()
+  for(let percent=80;percent<=100;percent++){
+    pose(actionPose(action,percent/100))
+    for(const part of parts){
+      model.seg[part.s>0?'uarmL':'uarmR'].getWorldPosition(centre)
+      const indices=part.geo.index.array
+      for(let i=0;i<indices.length;i+=3){
+        triangle.setFromAttributeAndIndices(part.geo.attributes.position,indices[i],indices[i+1],indices[i+2])
+        triangle.closestPointToPoint(centre,closest)
+        assert.ok(centre.distanceTo(closest)>.033,`forward elevation ${percent}%, side ${part.s}: face crosses shoulder envelope`)
+      }
+    }
+  }
+})
 
 test('latissimus belly takes shoulder excursion while each fibre keeps both tendon lengths',()=>{
   pose({shAbd:0})

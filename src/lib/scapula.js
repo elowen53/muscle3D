@@ -10,8 +10,14 @@ export const scapularPoint=(u,v,w=0)=>new Vector3(u,v,w+bladeDepth(u,v)).applyQu
 const basis=[new Vector3(1,0,0),new Vector3(0,1,0),new Vector3(0,0,1)].map(v=>v.applyQuaternion(SCAPULA_REST).toArray())
 const outline=[[-.115,.036],[-.120,.010],[-.113,-.055],[-.083,-.125],[-.030,-.059],[.008,-.010],[-.006,.025],[-.068,.037]]
 // A gently hollowed costal surface, thicker along the medial/lateral margins.
-export const bladeDepth=(u,v)=>-.021*Math.max(0,Math.sin(Math.PI*Math.max(0,Math.min(1,(u+.125)/.14))))
-  *Math.max(0,1-((v+.025)/.16)**2)
+export function bladeDepth(u,v) {
+  const across=Math.max(0,Math.min(1,(u+.125)/.14))
+  const hollow=.021*Math.sin(Math.PI*across)*Math.max(0,1-((v+.025)/.16)**2)
+  // Rest-shape curvature along the medial border clears the upper ribs as
+  // the inferior angle swings laterally. Landmarks use this same surface.
+  const medial=Math.max(0,Math.min(1,-u/.120))
+  return -hollow-.012*medial**2
+}
 export const SCAPULAR_LANDMARKS=Object.freeze({
   superior:scapularPoint(-.115,.036), medial:scapularPoint(-.120,.010),
   inferior:scapularPoint(-.083,-.125), spineRoot:scapularPoint(-.116,.008,-.003),
