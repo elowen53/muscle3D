@@ -9,6 +9,7 @@ import { shoulderKinematics } from './shoulder-kinematics.js';
 import { buildScapula, buildGlenoidLabrum, scapularPoint } from './scapula.js';
 import { cuffSheet } from './rotator-cuff.js';
 import { tensorFasciaeLatae } from './tensor-fasciae-latae.js';
+import { buildHandsAndFeet, TOE_JOINTS, FOREFOOT_SUPPORT } from './hands-feet.js';
 import { buildKneeBones, positionPatella, tibialGlide, KNEE, PATELLA, PATELLAR_APEX, TUBEROSITY, FIBULAR_HEAD } from './knee.js';
 
 export const POSE_KEYS=['shFlex','shAbd','shHoriz','shRot','elbow','shrug','trunk','hipFlex','hipAbd','knee','ankle','tiptoe','thighA','shinB','tilt'];
@@ -48,6 +49,7 @@ for(const [S_,s] of [['L',1],['R',-1]]){
   mk('knee'+S_,'hip'+S_,s*KNEE[0],KNEE[1],KNEE[2]);
   mk('patella'+S_,'hip'+S_,s*PATELLA[0],PATELLA[1],PATELLA[2]);
   mk('ankle'+S_,'knee'+S_,s*.095,.08,0);
+  TOE_JOINTS.forEach(([x,y,z],i)=>mk('toe'+(i+1)+S_,'ankle'+S_,s*x,y,z));
 }
 
 /* ---------- 数学小工具 ---------- */
@@ -153,10 +155,20 @@ for(const [name,x,y,z,sx,sy,sz] of CARPALS)for(const [side,s] of [['L',1],['R',-
   const mesh=new THREE.Mesh(sphereGeo,boneMat);mesh.scale.set(sx,sy,sz);
   mesh.name=name+side;mesh.userData.bone=name;place(mesh,'wrist'+side,s,x,y,z);
 }
-// Keep the existing hand silhouette, with room for the two carpal rows above it.
-ell(['wrist',.2,.802,.004,.038,.034,.013]);
-[.0,.018,.036,.053].forEach((dx,i)=>ell(['wrist',.174+dx,.728-[.008,0,.003,.014][i],.004,.0082,[.04,.046,.044,.036][i],.0085]));
-ell(['wrist',.243,.8,.014,.0105,.038,.011,0,0,-24]);
+const extremityCovers=[],extremityBones=[],footSurfaces={};
+for(const {name,segment,cover,geometry} of buildHandsAndFeet()){
+  for(const [side,s] of [['L',1],['R',-1]]){
+    const mesh=new THREE.Mesh(geometry,cover?baseMat:boneMat);
+    mesh.name=name+side;mesh.scale.x=s;
+    place(mesh,segment+side,s,0,0,0);
+    if(cover){
+      extremityCovers.push(mesh);
+      if(name==='foot-surface')footSurfaces[side]=mesh;
+    }else{
+      mesh.userData.bone=name;mesh.visible=false;extremityBones.push(mesh);
+    }
+  }
+}
 const cartilageMat=new THREE.MeshStandardMaterial({color:0x94b7bd,roughness:.8});
 for(const {name,segment,geometry,cartilage,mid} of [...buildPelvisBones(),...buildKneeBones()]){
   for(const s of mid?[1]:[1,-1]){
@@ -166,8 +178,6 @@ for(const {name,segment,geometry,cartilage,mid} of [...buildPelvisBones(),...bui
     place(mesh,segment==='root'?'root':segment+(s>0?'L':'R'),s,0,0,0);
   }
 }
-ell(['ankle',.095,.04,-.03,.03,.04,.045]);
-ell(['ankle',.095,.04,.055,.04,.036,.09]);ell(['ankle',.095,.022,.14,.044,.022,.04]);
 
 /* ============================================================
    蒙皮部件：肌肉在解剖学站立位建模，每个顶点记录它跟随哪两个骨段、
@@ -1156,8 +1166,12 @@ const _eu=new THREE.Euler(0,0,0,'YZX'),_qh=new THREE.Quaternion(),_qg=new THREE.
 function applyPose(p,side){
   const a=rad(p.thighA),b=rad(p.shinB),T=rad(p.tilt);
   let ry=0,rz=0;
-  if(p.tiptoe>0.001){const k=rad(Math.max(0,p.ankle));
-    ry=(.08*Math.cos(k)+.12*Math.sin(k))-.08; rz=.12-(-.08*Math.sin(k)+.12*Math.cos(k));}
+  const roll=p.tiptoe>0.001?rad(Math.max(0,p.ankle)):0;
+  if(roll){
+    const dy=FOREFOOT_SUPPORT[1]-piv.ankleL.y,z=FOREFOOT_SUPPORT[2];
+    ry=dy*(1-Math.cos(roll))+z*Math.sin(roll);
+    rz=z*(1-Math.cos(roll))-dy*Math.sin(roll);
+  }
   seg.root.rotation.x=T;
   const closedGlide=tibialGlide(a+b);
   ry+=closedGlide*Math.sin(b);rz-=closedGlide*Math.cos(b);
@@ -1184,12 +1198,18 @@ function applyPose(p,side){
     knee.position.y-=glide*Math.sin(flexion);knee.position.z+=glide*Math.cos(flexion);
     positionPatella(seg['patella'+S],piv['hip'+S],flexion,s);
     seg['ankle'+S].rotation.x=-b+on*rad(p.ankle);
+    const toeAngle=-on*roll;
+    for(let i=1;i<=TOE_JOINTS.length;i++)seg['toe'+i+S].rotation.x=toeAngle;
+    footSurfaces[S].morphTargetInfluences[0]=Math.sin(toeAngle);
+    footSurfaces[S].morphTargetInfluences[1]=1-Math.cos(toeAngle);
   }
 }
 
 const interiorCovers=pickables.filter(mesh=>parts.some(p=>p.geo===mesh.geometry&&p.d.interiorCover));
 const torsoCovers=parts.filter(p=>p.d.t==='torso').map(p=>p.mesh);
 const setDepthMode=(deep,skeleton=false)=>{
+  for(const mesh of extremityCovers)mesh.visible=!deep&&!skeleton;
+  for(const mesh of extremityBones)mesh.visible=deep||skeleton;
   for(const mesh of torsoCovers)mesh.visible=!skeleton;
   for(const mesh of interiorCovers)mesh.visible=!deep&&!skeleton;
 };
