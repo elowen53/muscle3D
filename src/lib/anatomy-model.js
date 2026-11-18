@@ -4,6 +4,7 @@ import { smoothMuscleSeam, updateDeformedNormals } from './muscle-surface.js';
 import { buildClavicle, buildManubrium, claviclePoint, CLAVICLE_SC } from './clavicle.js';
 import { buildArmBones, CARPALS, ARM_INSERTIONS } from './arm-bones.js';
 import { createAxialSkeleton } from './axial-skeleton.js';
+import { buildHead, MASTOID_TIP } from './head-neck.js';
 import { buildPelvisBones, PELVIS, PELVIC_LANDMARKS, FEMUR_LANDMARKS, iliacPoint, hipRotation } from './pelvis.js';
 import { shoulderKinematics } from './shoulder-kinematics.js';
 import { buildScapula, buildGlenoidLabrum, scapularPoint } from './scapula.js';
@@ -69,7 +70,8 @@ const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
 /* ---------- 躯干解析曲面：各高度的 半宽 / 前厚 / 后厚 ---------- */
 const TP=[[.825,.02,.015,.02],[.845,.085,.05,.06],[.88,.135,.075,.085],[.93,.165,.09,.1],[.99,.16,.092,.092],
  [1.06,.14,.09,.08],[1.12,.135,.092,.078],[1.2,.148,.098,.09],[1.3,.165,.108,.105],[1.38,.172,.105,.108],
- [1.44,.165,.09,.1],[1.475,.13,.065,.085],[1.5,.08,.052,.068],[1.53,.058,.05,.058],[1.6,.052,.05,.055]];
+ [1.44,.165,.09,.1],[1.475,.13,.065,.085],[1.5,.08,.052,.068],[1.53,.056,.049,.058],
+ [1.557,.051,.048,.058],[1.59,.048,.045,.061],[1.62,.049,.042,.065],[1.65,.043,.038,.059],[1.662,.038,.034,.054]];
 const TN=2.4;
 function tprof(y){
   const n=TP.length;y=clamp(y,TP[0][0],TP[n-1][0]);let i=0;while(i<n-2&&y>TP[i+1][0])i++;
@@ -80,11 +82,15 @@ function tprof(y){
 function S(th,y,h=0){
   const [a,bf,bb]=tprof(y),r=rad(th),s=Math.sin(r),c=Math.cos(r),e=2/TN;
   let x=a*Math.sign(s)*Math.pow(Math.abs(s),e),z=(c>=0?bf:bb)*Math.sign(c)*Math.pow(Math.abs(c),e);
+  if(y>1.50&&c>0){
+    const larynx=(y-1.556)/.013;
+    z+=.004*Math.exp(-larynx*larynx)*c**12;
+  }
   if(h){const l=Math.hypot(x,z)||1;x*=1+h/l;z*=1+h/l;}
   return [x,y,z];
 }
 function wrapPt(p,h){               // 把落入躯干内部的点推到表面之外
-  if(p[1]<.84||p[1]>1.6)return;
+  if(p[1]<.84||p[1]>TP[TP.length-1][0])return;
   const [a,bf,bb]=tprof(p[1]),b=p[2]>=0?bf:bb,r=Math.hypot(p[0],p[2]);if(r<1e-5)return;
   const f=Math.pow(Math.pow(Math.abs(p[0]/a),TN)+Math.pow(Math.abs(p[2]/b),TN),1/TN),need=r/f+h;
   if(r<need){p[0]*=need/r;p[2]*=need/r;}
@@ -131,14 +137,13 @@ function place(mesh,segName,s,x,y,z,rx,ry,rz){
   mesh.rotation.set(rad(rx||0),s*rad(ry||0),s*rad(rz||0));
   mesh.castShadow=true;seg[segName].add(mesh);pickables.push(mesh);
 }
-function ell(spec,mat){
-  const [sn,x,y,z,sx,sy,sz,rx,ry,rz]=spec,sided=!!seg[sn+'L'];
-  for(const s of (!sided&&x===0)?[1]:[1,-1]){
-    const m=new THREE.Mesh(sphereGeo,mat||baseMat);m.scale.set(sx,sy,sz);
-    place(m,sided?sn+(s>0?'L':'R'):sn,s,x,y,z,rx,ry,rz);
-  }
-}
-ell(['thorax',0,1.705,-.005,.078,.098,.095]);ell(['thorax',0,1.655,.028,.062,.085,.068]);ell(['thorax',0,1.665,.098,.011,.02,.012]);
+const headParts=buildHead().map(({name,cover,geometry})=>{
+  const mesh=new THREE.Mesh(geometry,cover?baseMat:boneMat);
+  mesh.name=name;mesh.visible=!!cover;
+  if(!cover)mesh.userData.bone=name;
+  place(mesh,'thorax',1,0,0,0);
+  return mesh;
+});
 for(const {name,segment,geometry} of buildArmBones()){
   for(const [side,s] of [['L',1],['R',-1]]){
     const geo=s===1?geometry:geometry.clone();
@@ -896,7 +901,7 @@ function skinAll({visibleOnly=false}={}){
 
 /* ---------- 蒙皮的底层：躯干、锁骨与膝韧带 ---------- */
 makePart({t:'torso',name:'abdominal-underlayer',y0:.825,y1:1.30,interiorCover:true,mid:true,stops:[[0,'T'],[1,'T']]},baseMat);
-makePart({t:'torso',name:'thoracic-underlayer',y0:1.30,y1:1.6,mid:true,stops:[[0,'T'],[1,'T']]},baseMat);
+makePart({t:'torso',name:'thoracic-underlayer',y0:1.30,y1:1.662,mid:true,stops:[[0,'T'],[1,'T']]},baseMat);
 makePart({t:'clavicle',name:'clavicle',bone:true,geometry:buildClavicle(),dyn:{ref:'thorax',clavicle:true}},boneMat);
 makePart({t:'manubrium',name:'manubrium',bone:true,mid:true,geometry:buildManubrium(),seg:'thorax'},boneMat);
 const ligamentMat=new THREE.MeshStandardMaterial({color:0xe0cda9,roughness:.75,side:THREE.DoubleSide});
@@ -954,7 +959,7 @@ const SHAPES={
    const head=(a,b)=>[sh(O,I,.016,{M,range:[a,b],wrap:false,dyn:{ref:'girdle',ins:'uarm',clavOrigins:3,m:.5,kmax:1.08,ball:HEAD},ax:[.185,0],nu:10,nv:14,t0:.04,t1:.14})];
    return {delt_ant:head(0,.35),delt_mid:head(.35,.65),delt_post:head(.65,1)};
  })(),
- trap:[sh([[.012,1.6,-.05],[.012,1.555,-.056],[.012,1.515,-.066]],[clavicleAttachment(.67,0,-.006),clavicleAttachment(.88,0,-.010),[.201,1.472,-.024]],.022,{M:[[.05,1.565,-.02],[.075,1.53,-.04],[.095,1.505,-.06]],dyn:{...ONSCAP,clavInsertions:2}}),
+ trap:[sh([[.012,1.654,-.076],[.012,1.555,-.056],[.012,1.515,-.066]],[clavicleAttachment(.67,0,-.006),clavicleAttachment(.88,0,-.010),[.201,1.472,-.024]],.022,{M:[[.042,1.574,-.045],[.075,1.53,-.04],[.095,1.505,-.06]],dyn:{...ONSCAP,clavInsertions:2}}),
    sh([S(178,1.505),S(178,1.46),S(178,1.415)],[[.201,1.472,-.024],scapularPoint(-.028,.015,-.028),scapularPoint(-.100,.009,-.008)],.018,{t0:.1,dyn:ONSCAP}),
    sh([S(178,1.41),S(178,1.31),S(178,1.225)],[scapularPoint(-.100,.009,-.008),scapularPoint(-.112,.008,-.006),scapularPoint(-.119,.004,-.004)],.014,{dyn:ONSCAP,t0:.12})],
  /* 菱形肌：小菱形肌（C7–T1 → 肩胛冈根部）与大菱形肌（T2–T5 → 内侧缘至下角），纤维斜向外下，止点随肩胛骨滑动 */
@@ -1028,7 +1033,9 @@ const SHAPES={
    return {rectus:[rectus],oblique:[oblique,apron]};
  })(),
  int_oblique:[sh([S(100,1,.001),S(70,.99,.001),S(45,.985,.001)],[S(95,1.16,.001),S(60,1.19,.001),S(24,1.12,.001)],.011,{stops:TT,t1:.2})],
- scm:[tu([[.018,1.486,.067],[.04,1.53,.03],[.066,1.615,-.02]],.014,.011,{seg:'thorax',tau:.4})],
+ scm:[tu([[.017,1.484,.068],[.033,1.515,.047],[.047,1.55,.030],[.052,1.592,.003],MASTOID_TIP],.009,.006,{seg:'thorax',tau:.4}),
+   sh([clavicleAttachment(.20,.006),clavicleAttachment(.11,.006)],[[.047,1.549,.029],[.044,1.54,.036]],.004,
+     {M:[[.051,1.51,.05],[.043,1.512,.048]],dyn:{ref:'thorax',ins:'thorax',clavOrigins:2},t0:.2,t1:.1})],
  // Deep iliopsoas: lumbar fusiform belly and iliac fan converge on the
  // posteromedial proximal femur. Do not project these internal muscles onto S.
  iliopsoas:[
@@ -1208,6 +1215,7 @@ function applyPose(p,side){
 const interiorCovers=pickables.filter(mesh=>parts.some(p=>p.geo===mesh.geometry&&p.d.interiorCover));
 const torsoCovers=parts.filter(p=>p.d.t==='torso').map(p=>p.mesh);
 const setDepthMode=(deep,skeleton=false)=>{
+  for(const mesh of headParts)mesh.visible=mesh.userData.bone?skeleton:!skeleton;
   for(const mesh of extremityCovers)mesh.visible=!deep&&!skeleton;
   for(const mesh of extremityBones)mesh.visible=deep||skeleton;
   for(const mesh of torsoCovers)mesh.visible=!skeleton;
