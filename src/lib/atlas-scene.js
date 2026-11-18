@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ACTIONS } from '../data/anatomy.js';
 import { getCycleFrame, seekTime } from './atlas-store.js';
 import { createMuscleSurface } from './muscle-surface.js';
+import { buildShadowProxy } from './shadow-proxy.js';
 import { createAnatomyModel, actionPose, POSE_KEYS as KEYS, REST_POSE as REST } from './anatomy-model.js';
 
 /** Owns Three.js resources only; all application UI is rendered by React. */
@@ -37,8 +38,25 @@ ring.rotation.x=-Math.PI/2;scene.add(ring);
 const muscleSurface=createMuscleSurface(renderer.capabilities.getMaxAnisotropy());
 
 /* ---------- 模型（骨架、肌肉、蒙皮、姿态）与渲染无关，见 anatomy-model.js ---------- */
-const {body,seg,pickables,MUSCLES,C_TEND,applyPose,skinAll,setCol,setDepthMode,sphereGeo,baseMat,boneMat}=createAnatomyModel({muscleSurface});
+const {body,seg,parts,pickables,MUSCLES,C_TEND,applyPose,skinAll,setCol,setDepthMode,sphereGeo,baseMat,boneMat,axial}=createAnatomyModel({muscleSurface});
 scene.add(body);
+
+/* ---------- 阴影代理：骨骼等密集刚体网格以简化几何写入阴影贴图（layer 1 仅阴影相机可见） ---------- */
+const SHADOW_LAYER=1,deforming=new Set([...parts,...axial.soft].map(item=>item.mesh));
+key.shadow.camera.layers.enable(SHADOW_LAYER);
+const shadowCasters=[];
+body.traverse(object=>{
+  if(!object.isMesh||!object.castShadow||deforming.has(object)||!object.geometry.index)return;
+  if(object.geometry.index.count<12000)return;
+  shadowCasters.push(object);
+});
+for(const mesh of shadowCasters){
+  const geometry=buildShadowProxy(mesh.geometry);
+  if(!geometry.index.count||geometry.index.count>=mesh.geometry.index.count){geometry.dispose();continue;}
+  const proxy=new THREE.Mesh(geometry,mesh.material);
+  proxy.layers.set(SHADOW_LAYER);proxy.castShadow=true;proxy.frustumCulled=mesh.frustumCulled;
+  mesh.castShadow=false;mesh.add(proxy);
+}
 const cur={...REST};
 
 
@@ -46,19 +64,21 @@ const cur={...REST};
 /* ---------- Interaction state ---------- */
 let st = store.getSnapshot();
 let hover = null;
-let skinDirty = true;
+let skinDirty = true, renderDirty = true;
+const lastView = new THREE.Matrix4();
 let time = 0, progress = 0, direction = 0;
 let animationId = 0, disposed = false, lastReport = 0;
 const events = new AbortController();
 let fpsStart = null, fpsFrames = 0;
 document.addEventListener('visibilitychange', () => {
-  fpsStart = null;fpsFrames = 0;onFps(null);
+  renderDirty = true;fpsStart = null;fpsFrames = 0;onFps(null);
 }, { signal: events.signal });
 const C_DIM=0x6a5553,C_DIMT=0x9a938a;
 canvas.setAttribute('aria-label', '可交互的 3D 肌肉解剖模型');
 canvas.setAttribute('role', 'img');
 
 function paint(){
+  renderDirty=true;
   const A=st.action&&AID[st.action];
   // Keep the side view of the acetabulum unobstructed in the pelvic cutaway.
   for(const side of ['L','R'])seg['girdle'+side].visible=!(st.skeleton&&st.view.focus==='pelvis');
@@ -101,11 +121,12 @@ function updCam(){
 }
 function resize(){
   const w=Math.max(1,stage.clientWidth),h=Math.max(1,stage.clientHeight);
-  renderer.setSize(w,h,false);camera.aspect=w/h;
+  renderDirty=true;renderer.setSize(w,h,false);camera.aspect=w/h;
   camera.fov=w/h<.75?44:32;camera.updateProjectionMatrix();
 }
 const observer=new ResizeObserver(resize);observer.observe(stage);resize();
 const on=(name,handler,options={})=>canvas.addEventListener(name,handler,{...options,signal:events.signal});
+on('webglcontextrestored',()=>{renderDirty=true;});
 const ptrs=new Map();let pointerDistance=0,pinch=0,gesture=false;
 on('contextmenu',e=>e.preventDefault());
 on('pointerdown',e=>{
@@ -185,10 +206,14 @@ function frame(now){
     if(now-lastReport>=50){store.updatePlayback({progress,direction});lastReport=now;}
   }
   const k=st.playing?1-Math.pow(.0005,dt):1;let moved=first?1:0;first=false;
-  for(const key of KEYS){const d=(target[key]-cur[key])*k;cur[key]+=d;moved+=Math.abs(d);}
+  for(const key of KEYS){
+    const previous=cur[key];
+    cur[key]=previous+(target[key]-previous)*k;
+    moved+=Math.abs(cur[key]-previous);
+  }
   const poseSide=side||previousSide;
-  applyPose(cur,poseSide);
-  if(moved>1e-4||skinDirty||poseSide!==lastSkinnedSide){skinAll({visibleOnly:true});skinDirty=false;lastSkinnedSide=poseSide;}
+  applyPose(cur,poseSide);if(moved>0)renderDirty=true;
+  if(moved>1e-4||skinDirty||poseSide!==lastSkinnedSide){skinAll({visibleOnly:true});skinDirty=false;lastSkinnedSide=poseSide;renderDirty=true;}
   if(A)previousSide=A.side;else if(Math.abs(cur.hipFlex)+Math.abs(cur.hipAbd)+Math.abs(cur.knee)<.5)previousSide=undefined;
   if(st.spin)cam.theta+=dt*.5;
   if(cam.goal!==null){
@@ -196,12 +221,15 @@ function frame(now){
     cam.theta+=d*Math.min(1,dt*6);cam.phi+=(rad(84)-cam.phi)*Math.min(1,dt*6);
     if(Math.abs(d)<.002)cam.goal=null;
   }
-  updCam();renderer.render(scene,camera);
+  updCam();camera.updateMatrixWorld();
+  // A static view (no pose, paint, size or camera change) keeps the last frame on screen.
+  const drewFrame=renderDirty||!camera.matrixWorld.equals(lastView);
+  if(drewFrame){renderer.render(scene,camera);lastView.copy(camera.matrixWorld);renderDirty=false;}
   if(!document.hidden){
     const renderedAt=performance.now();
     if(fpsStart===null)fpsStart=renderedAt;
     else{
-      fpsFrames++;
+      if(drewFrame)fpsFrames++;
       const elapsed=renderedAt-fpsStart;
       if(elapsed>=500){
         onFps(Math.round(fpsFrames*1000/elapsed));

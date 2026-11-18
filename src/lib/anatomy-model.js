@@ -89,9 +89,13 @@ function S(th,y,h=0){
   if(h){const l=Math.hypot(x,z)||1;x*=1+h/l;z*=1+h/l;}
   return [x,y,z];
 }
+const TP_TOP=TP[TP.length-1][0];
 function wrapPt(p,h){               // 把落入躯干内部的点推到表面之外
-  if(p[1]<.84||p[1]>TP[TP.length-1][0])return;
-  const [a,bf,bb]=tprof(p[1]),b=p[2]>=0?bf:bb,r=Math.hypot(p[0],p[2]);if(r<1e-5)return;
+  if(p[1]<.84||p[1]>TP_TOP)return;
+  // Same arithmetic as tprof(), inlined: this runs for every sampled fibre point.
+  const n=TP.length,y=clamp(p[1],TP[0][0],TP_TOP);let i=0;while(i<n-2&&y>TP[i+1][0])i++;
+  const u=(y-TP[i][0])/(TP[i+1][0]-TP[i][0]),p0=TP[Math.max(0,i-1)],p1=TP[i],p2=TP[i+1],p3=TP[Math.min(n-1,i+2)],k=p[2]>=0?2:3;
+  const a=Math.max(.005,cr(p0[1],p1[1],p2[1],p3[1],u)),b=Math.max(.005,cr(p0[k],p1[k],p2[k],p3[k],u)),r=Math.hypot(p[0],p[2]);if(r<1e-5)return;
   const f=Math.pow(Math.pow(Math.abs(p[0]/a),TN)+Math.pow(Math.abs(p[2]/b),TN),1/TN),need=r/f+h;
   if(r<need){p[0]*=need/r;p[2]*=need/r;}
 }
@@ -380,6 +384,7 @@ function inst(R,d,s,mat,m){
     }
     P.shapeSources=[...names].map(name=>({name,matrix:new THREE.Matrix4()}));
     P.shapeReady=false;
+    P.rigid=!!(dy.scap||dy.clavicle)&&st.length===1&&P.pairs.length===1;
   }
   body.add(mesh);pickables.push(mesh);parts.push(P);
 }
@@ -852,6 +857,35 @@ function rebuild(P){
   }
   fill(build(d2));
 }
+/* 肩胛骨、盂唇与锁骨整体刚性运动：rebuild + 单骨段蒙皮的组合是一个仿射变换。
+   用同一条计算路径求出该变换，再一次性作用于静止网格与静止法线，
+   免去逐顶点重建与每帧重算法线（与逐顶点结果仅差浮点舍入）。 */
+function rigidPoint(P,x,y,z,out,i){
+  const s=P.s,q=[x*s,y,z],r=P.d.dyn.scap?shoulderState.point(q):clavicleAt(q),pr=P.pairs[0],c=pr.c;
+  xf(pr,0,r[0]*s-c.x,r[1]-c.y,r[2]-c.z,out,i);
+}
+const _affine=new Float64Array(12);
+function skinRigid(P){
+  if(!P.restPos){
+    // Rest pose = b + o in this side's coordinates; its normals are computed once.
+    const rest=new Float64Array(3*P.n);for(let j=0;j<rest.length;j++)rest[j]=P.b[j]+P.o[j];
+    P.pos.set(rest);updateDeformedNormals(P.geo);
+    if(P.seam)smoothMuscleSeam(P.geo,P.seam,P.seamCount);
+    P.restPos=rest;P.restNormal=Float32Array.from(P.geo.attributes.normal.array);
+  }
+  const F=_affine;
+  rigidPoint(P,0,0,0,F,0);rigidPoint(P,1,0,0,F,3);rigidPoint(P,0,1,0,F,6);rigidPoint(P,0,0,1,F,9);
+  const tx=F[0],ty=F[1],tz=F[2];
+  const xx=F[3]-tx,xy=F[4]-ty,xz=F[5]-tz,yx=F[6]-tx,yy=F[7]-ty,yz=F[8]-tz,zx=F[9]-tx,zy=F[10]-ty,zz=F[11]-tz;
+  const rest=P.restPos,restNormal=P.restNormal,pos=P.pos,normal=P.geo.attributes.normal.array;
+  for(let j=0;j<rest.length;j+=3){
+    const x=rest[j],y=rest[j+1],z=rest[j+2];
+    pos[j]=tx+xx*x+yx*y+zx*z;pos[j+1]=ty+xy*x+yy*y+zy*z;pos[j+2]=tz+xz*x+yz*y+zz*z;
+    const a=restNormal[j],b=restNormal[j+1],c=restNormal[j+2];
+    normal[j]=xx*a+yx*b+zx*c;normal[j+1]=xy*a+yy*b+zy*c;normal[j+2]=xz*a+yz*b+zz*c;
+  }
+  P.geo.attributes.position.needsUpdate=true;P.geo.attributes.normal.needsUpdate=true;
+}
 function skinAll({visibleOnly=false}={}){
   body.updateMatrixWorld(true);
   skinVersion++;
@@ -879,13 +913,14 @@ function skinAll({visibleOnly=false}={}){
     if(visibleOnly&&!P.mesh.visible)continue;
     const rebuilt=P.d.dyn&&shapeChanged(P);
     if(!rebuilt&&!P.pairs.some(pr=>changedAt[pr.A]>P.lastSkin||changedAt[pr.B]>P.lastSkin))continue;
-    if(rebuilt){if(canMirrorShape(P))mirrorShape(P);else rebuild(P);}
+    if(rebuilt&&!P.rigid){if(canMirrorShape(P))mirrorShape(P);else rebuild(P);}
     for(const pr of P.pairs){
       const a=SQ[pr.A],b=SQ[pr.B],sg=(a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w)<0?-1:1,q=pr.q,t=pr.t;
       q[0]=a.x;q[1]=a.y;q[2]=a.z;q[3]=a.w;q[4]=b.x*sg;q[5]=b.y*sg;q[6]=b.z*sg;q[7]=b.w*sg;
       _v.copy(pr.c).sub(piv[pr.A]).applyMatrix4(SM[pr.A]);t[0]=_v.x;t[1]=_v.y;t[2]=_v.z;
       _v.copy(pr.c).sub(piv[pr.B]).applyMatrix4(SM[pr.B]);t[3]=_v.x;t[4]=_v.y;t[5]=_v.z;
     }
+    if(P.rigid){skinRigid(P);P.lastSkin=skinVersion;continue;}
     let k=1;
     if(P.L0>.02){
       for(let e=0;e<2;e++){const E=P.ends[e],pr=P.pairs[E.pr],c=pr.c;xf(pr,E.w,E.p[0]-c.x,E.p[1]-c.y,E.p[2]-c.z,_e,3*e);}

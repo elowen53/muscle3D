@@ -1,4 +1,4 @@
-import { BufferGeometry, Float32BufferAttribute } from 'three'
+import { BufferAttribute, BufferGeometry } from 'three'
 
 // Metres in the atlas rest frame: +X lateral on the left, +Z anterior.
 // Anatomical landmarks and modelling limits: docs/arm-bones.md.
@@ -102,61 +102,126 @@ export function armBoneField(name, x, y, z) {
 
 // Shared tetrahedral edges produce a closed, indexed surface; smooth union
 // avoids seams between the shaft, tubercles and articular ends.
-export function surface(field, min, max, spacing = .0018) {
+//
+// For a field with a known gradient bound, refine blocks only where a zero
+// crossing is possible. Other fields need sampling at every grid vertex.
+const SURFACE_BLOCK = 16
+const TETRAHEDRA = [[0,1,3,7],[0,3,2,7],[0,2,6,7],[0,6,4,7],[0,4,5,7],[0,5,1,7]]
+export function surface(field, min, max, spacing = .0018, gradientBound = Infinity) {
   const count = min.map((v, i) => Math.ceil((max[i] - v) / spacing) + 1)
   const [nx, ny, nz] = count, step = min.map((v,i) => (max[i] - v) / (count[i] - 1))
-  const values = new Float32Array(nx * ny * nz), positions = [], indices = [], edges = new Map()
+  const [sx, sy, sz] = step, [mx, my, mz] = min, nxy = nx * ny
+  const prune = Number.isFinite(gradientBound) && gradientBound > 0
+  const values = new Float32Array(nx * ny * nz)
+  if (prune) values.fill(NaN)
   const index = (x,y,z) => x + nx * (y + ny * z)
-  const point = id => [min[0] + id % nx * step[0], min[1] + Math.floor(id / nx) % ny * step[1], min[2] + Math.floor(id / (nx * ny)) * step[2]]
-  for (let z=0;z<nz;z++) for (let y=0;y<ny;y++) for (let x=0;x<nx;x++) {
+  const sample = (x,y,z) => {
     const id = index(x,y,z)
-    const value = field(...point(id))
+    if (prune && !Number.isNaN(values[id])) return values[id]
+    const value = field(mx + x * sx, my + y * sy, mz + z * sz)
     // Keep crossings away from exact grid corners before Float32 conversion.
     values[id] = Math.abs(value) < 1e-6 ? (value < 0 ? -1e-6 : 1e-6) : value
+    return values[id]
   }
+  // Cells (indexed by their minimum corner) that may straddle the surface.
+  const active = prune ? new Uint8Array(values.length) : null
+  const refine = (x0,y0,z0,size) => {
+    const x1 = Math.min(x0 + size, nx - 1), y1 = Math.min(y0 + size, ny - 1), z1 = Math.min(z0 + size, nz - 1)
+    if (x1 <= x0 || y1 <= y0 || z1 <= z0) return
+    if (size === 1) {
+      sample(x0,y0,z0); sample(x1,y0,z0); sample(x0,y1,z0); sample(x1,y1,z0)
+      sample(x0,y0,z1); sample(x1,y0,z1); sample(x0,y1,z1); sample(x1,y1,z1)
+      active[x0 + nx * (y0 + ny * z0)] = 1
+      return
+    }
+    const a = sample(x0,y0,z0), corners = [sample(x1,y0,z0),sample(x0,y1,z0),sample(x1,y1,z0),sample(x0,y0,z1),sample(x1,y0,z1),sample(x0,y1,z1),sample(x1,y1,z1)]
+    let low = Math.abs(a), same = true
+    for (const c of corners) { if ((c < 0) !== (a < 0)) same = false; low = Math.min(low, Math.abs(c)) }
+    // Every point of the block lies within half a diagonal of some corner.
+    const halfDiagonal = .5 * Math.hypot((x1 - x0) * sx, (y1 - y0) * sy, (z1 - z0) * sz)
+    if (same && low > gradientBound * halfDiagonal + 1e-6) return
+    const half = size >> 1
+    for (let dz = 0; dz < size; dz += half) for (let dy = 0; dy < size; dy += half) for (let dx = 0; dx < size; dx += half)
+      refine(x0 + dx, y0 + dy, z0 + dz, half)
+  }
+  if (prune) {
+    for (let z=0;z<nz-1;z+=SURFACE_BLOCK) for (let y=0;y<ny-1;y+=SURFACE_BLOCK) for (let x=0;x<nx-1;x+=SURFACE_BLOCK) refine(x,y,z,SURFACE_BLOCK)
+  } else {
+    for (let z=0;z<nz;z++) for (let y=0;y<ny;y++) for (let x=0;x<nx;x++) sample(x,y,z)
+  }
+
+  let positions = new Float64Array(3 * 65536), vertexCount = 0, indices = new Uint32Array(3 * 65536), indexCount = 0
+  const edges = new Map(), total = values.length
   function crossing(a,b) {
-    if (a > b) [a,b] = [b,a]
-    const key = a * values.length + b
-    if (edges.has(key)) return edges.get(key)
-    const p = point(a), q = point(b), t = values[a] / (values[a] - values[b]), id = positions.length / 3
-    positions.push(...p.map((v,i) => v + (q[i] - v) * t)); edges.set(key,id)
-    return id
+    if (a > b) { const t = a; a = b; b = t }
+    const key = a * total + b
+    const known = edges.get(key)
+    if (known !== undefined) return known
+    const t = values[a] / (values[a] - values[b])
+    const ax = mx + a % nx * sx, ay = my + Math.floor(a / nx) % ny * sy, az = mz + Math.floor(a / nxy) * sz
+    const bx = mx + b % nx * sx, by = my + Math.floor(b / nx) % ny * sy, bz = mz + Math.floor(b / nxy) * sz
+    if (3 * vertexCount + 3 > positions.length) { const grown = new Float64Array(positions.length * 2); grown.set(positions); positions = grown }
+    const p = 3 * vertexCount
+    positions[p] = ax + (bx - ax) * t; positions[p + 1] = ay + (by - ay) * t; positions[p + 2] = az + (bz - az) * t
+    edges.set(key, vertexCount)
+    return vertexCount++
   }
-  function triangle(a,b,c,out) {
-    const p = positions.slice(a*3,a*3+3), q = positions.slice(b*3,b*3+3).map((v,i)=>v-p[i]), r = positions.slice(c*3,c*3+3).map((v,i)=>v-p[i])
-    const normal = [q[1]*r[2]-q[2]*r[1],q[2]*r[0]-q[0]*r[2],q[0]*r[1]-q[1]*r[0]]
-    indices.push(...(normal.reduce((s,v,i)=>s+v*out[i],0)>0 ? [a,b,c] : [a,c,b]))
+  function triangle(a,b,c,ox,oy,oz) {
+    const pa = 3 * a, pb = 3 * b, pc = 3 * c
+    const qx = positions[pb] - positions[pa], qy = positions[pb + 1] - positions[pa + 1], qz = positions[pb + 2] - positions[pa + 2]
+    const rx = positions[pc] - positions[pa], ry = positions[pc + 1] - positions[pa + 1], rz = positions[pc + 2] - positions[pa + 2]
+    const facing = 0 + (qy*rz-qz*ry)*ox + (qz*rx-qx*rz)*oy + (qx*ry-qy*rx)*oz
+    if (indexCount + 3 > indices.length) { const grown = new Uint32Array(indices.length * 2); grown.set(indices); indices = grown }
+    indices[indexCount++] = a
+    if (facing > 0) { indices[indexCount++] = b; indices[indexCount++] = c }
+    else { indices[indexCount++] = c; indices[indexCount++] = b }
   }
-  const tetrahedra = [[0,1,3,7],[0,3,2,7],[0,2,6,7],[0,6,4,7],[0,4,5,7],[0,5,1,7]]
+  const cube = new Array(8), inside = [0,0,0,0], outside = [0,0,0,0]
   for(let z=0;z<nz-1;z++) for(let y=0;y<ny-1;y++) for(let x=0;x<nx-1;x++) {
-    const cube = [index(x,y,z),index(x+1,y,z),index(x,y+1,z),index(x+1,y+1,z),index(x,y,z+1),index(x+1,y,z+1),index(x,y+1,z+1),index(x+1,y+1,z+1)]
-    if(cube.every(i=>values[i]>=0)||cube.every(i=>values[i]<0)) continue
-    for(const tet of tetrahedra) {
-      const inside = tet.map(i=>cube[i]).filter(i=>values[i]<0), outside = tet.map(i=>cube[i]).filter(i=>values[i]>=0)
-      if(!inside.length||!outside.length) continue
-      const direction = point(outside[0]).map((v,i)=>v-point(inside[0])[i])
-      if(inside.length===2) {
-        const [a,b,c,d] = [crossing(inside[0],outside[0]),crossing(inside[0],outside[1]),crossing(inside[1],outside[1]),crossing(inside[1],outside[0])]
-        triangle(a,b,c,direction);triangle(a,c,d,direction)
+    const base = index(x,y,z)
+    if (active && !active[base]) continue
+    cube[0]=base;cube[1]=base+1;cube[2]=base+nx;cube[3]=base+nx+1
+    cube[4]=base+nxy;cube[5]=base+nxy+1;cube[6]=base+nxy+nx;cube[7]=base+nxy+nx+1
+    let negative = 0
+    for (let k = 0; k < 8; k++) if (values[cube[k]] < 0) negative++
+    if (negative === 0 || negative === 8) continue
+    for(const tet of TETRAHEDRA) {
+      let ni = 0, no = 0
+      for (let k = 0; k < 4; k++) { const id = cube[tet[k]]; if (values[id] < 0) inside[ni++] = id; else outside[no++] = id }
+      if(!ni||!no) continue
+      const i0 = inside[0], o0 = outside[0]
+      const ox = (mx + o0 % nx * sx) - (mx + i0 % nx * sx)
+      const oy = (my + Math.floor(o0 / nx) % ny * sy) - (my + Math.floor(i0 / nx) % ny * sy)
+      const oz = (mz + Math.floor(o0 / nxy) * sz) - (mz + Math.floor(i0 / nxy) * sz)
+      if(ni===2) {
+        const a = crossing(inside[0],outside[0]), b = crossing(inside[0],outside[1]), c = crossing(inside[1],outside[1]), d = crossing(inside[1],outside[0])
+        triangle(a,b,c,ox,oy,oz);triangle(a,c,d,ox,oy,oz)
+      } else if (ni===1) {
+        const s = inside[0]
+        triangle(crossing(s,outside[0]),crossing(s,outside[1]),crossing(s,outside[2]),ox,oy,oz)
       } else {
-        const solo = inside.length===1?inside:outside, others = inside.length===1?outside:inside
-        triangle(...others.map(b=>crossing(solo[0],b)),direction)
+        const s = outside[0]
+        triangle(crossing(s,inside[0]),crossing(s,inside[1]),crossing(s,inside[2]),ox,oy,oz)
       }
     }
   }
   const geometry = new BufferGeometry()
-  geometry.setAttribute('position',new Float32BufferAttribute(positions,3));geometry.setIndex(indices)
+  geometry.setAttribute('position',new BufferAttribute(Float32Array.from(positions.subarray(0, 3 * vertexCount)),3))
+  const used = indices.subarray(0, indexCount)
+  geometry.setIndex(new BufferAttribute(vertexCount > 65535 ? used.slice() : Uint16Array.from(used), 1))
   geometry.computeVertexNormals();geometry.computeBoundingBox();geometry.computeBoundingSphere()
   return geometry
 }
 
 let templates
 export function buildArmBones() {
+  // Allow for the changing shaft centre and radii as well as the SDF primitives.
+  const gradientBound = 5
   templates ??= [
     {name:'humerus',segment:'uarm',min:[.160,1.110,-.030],max:[.238,1.457,.030]},
     {name:'radius',segment:'elbow',min:[.185,.855,-.020],max:[.239,1.121,.020]},
     {name:'ulna',segment:'elbow',min:[.168,.865,-.033],max:[.209,1.158,.023]},
-  ].map(spec=>({...spec,geometry:surface((...p)=>armBoneField(spec.name,...p),spec.min,spec.max,spec.name==='ulna'?.0012:.0018)}))
+  ].map(spec=>({...spec,geometry:surface((...p)=>armBoneField(spec.name,...p),spec.min,spec.max,spec.name==='ulna'?.0012:.0018,gradientBound)}))
   // Each model owns its geometries; disposal must not invalidate other scenes.
   return templates.map(({name,segment,geometry})=>({name,segment,geometry:geometry.clone()}))
 }

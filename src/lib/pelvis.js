@@ -65,11 +65,10 @@ const RAMI=[
 ]
 
 /** One fused adult os coxae, with a thin iliac blade and actual holes. */
-let sliceY=NaN,sliceZ=NaN,sliceOutline=0,sliceX=0
 export function pelvisField(x,y,z) {
-  // The surface extractor visits a complete X row at fixed Y/Z. Cache its
-  // curved outline instead of evaluating 36 polygon edges for every voxel.
-  if(y!==sliceY||z!==sliceZ){sliceY=y;sliceZ=z;sliceOutline=polygon(y,z);sliceX=wingX(y,z)}
+  return pelvisFromSlice(x,y,z,polygon(y,z),wingX(y,z))
+}
+function pelvisFromSlice(x,y,z,sliceOutline,sliceX) {
   let f=Math.max(Math.abs(x-sliceX)-.0045,sliceOutline)
   for(let i=1;i<CREST.length;i++)f=union(f,capsule(x,y,z,CREST[i-1],CREST[i],.005))
   for(const [a,b,r] of RAMI)f=union(f,capsule(x,y,z,a,b,r))
@@ -148,7 +147,15 @@ function sacroiliacGeometry() {
 }
 export function buildPelvisBones() {
   if(!templates) {
-    const hip=surface(pelvisField,[0,.838,-.085],[.166,1.103,.087],.002)
+    // Block traversal can revisit slices. Keep the cache local to this extraction.
+    const sliceCache=new Map()
+    const hip=surface((x,y,z)=>{
+      let row=sliceCache.get(y)
+      if(!row){row=new Map();sliceCache.set(y,row)}
+      let slice=row.get(z)
+      if(!slice){slice=[polygon(y,z),wingX(y,z)];row.set(z,slice)}
+      return pelvisFromSlice(x,y,z,...slice)
+    },[0,.838,-.085],[.166,1.103,.087],.002,12)
     const femur=surface(femurField,[.052,.469,-.048],[.174,.958,.038],.0018)
     const symphysis=surface((x,y,z)=>Math.max(Math.abs(x)-.002,ell(x,y,z,0,.904,.065,.012,.017,.010)),[-.005,.882,.051],[.005,.926,.079],.001)
     const sacroiliac=sacroiliacGeometry()
