@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { MUSCLES as muscleData } from '../data/anatomy.js';
 import { smoothMuscleSeam, updateDeformedNormals } from './muscle-surface.js';
-import { buildClavicle, buildManubrium, claviclePoint, CLAVICLE_SC, CLAVICLE_AC, ACROMION_CONTACT } from './clavicle.js';
+import { buildClavicle, buildManubrium, claviclePoint, CLAVICLE_SC } from './clavicle.js';
 import { buildArmBones, CARPALS, ARM_INSERTIONS } from './arm-bones.js';
 import { createAxialSkeleton } from './axial-skeleton.js';
 import { buildPelvisBones, PELVIS, PELVIC_LANDMARKS, FEMUR_LANDMARKS, iliacPoint, hipRotation } from './pelvis.js';
+import { shoulderKinematics } from './shoulder-kinematics.js';
+import { buildScapula, buildGlenoidLabrum, scapularPoint } from './scapula.js';
 
 export const POSE_KEYS=['shFlex','shAbd','shHoriz','shRot','elbow','shrug','trunk','hipFlex','hipAbd','knee','ankle','tiptoe','thighA','shinB','tilt'];
 export const REST_POSE=Object.freeze({...Object.fromEntries(POSE_KEYS.map(k=>[k,0])),shAbd:11});
@@ -81,27 +83,8 @@ function wrapPt(p,h){               // 把落入躯干内部的点推到表面�
   const f=Math.pow(Math.pow(Math.abs(p[0]/a),TN)+Math.pow(Math.abs(p[2]/b),TN),1/TN),need=r/f+h;
   if(r<need){p[0]*=need/r;p[2]*=need/r;}
 }
-/* S 的逆运算：点 → [绕身体的角度(弧度，0=正前), 离开体表的高度] */
-function unS(p){
-  const [a,bf,bb]=tprof(p[1]),b=p[2]>=0?bf:bb,r=Math.hypot(p[0],p[2])||1e-9;
-  const f=Math.pow(Math.pow(Math.abs(p[0]/a),TN)+Math.pow(Math.abs(p[2]/b),TN),1/TN)||1e-9;
-  const sx=Math.pow(Math.abs(p[0]/f/a),TN/2)*Math.sign(p[0]),cz=Math.pow(Math.abs(p[2]/f/b),TN/2)*Math.sign(p[2]);
-  return[Math.atan2(sx,cz),r-r/f];
-}
-/* 肩胛骨随肩带运动（肩胛胸壁关节）：肩胛骨不是绕一根轴在空中刚性转动，而是贴着胸廓滑动。
-   把背部体表展开成平面（横向 = 沿体表的弧长，纵向 = 高度），肩胛骨在这张展开图里绕肩带转轴上回旋 ang、
-   上提 lift，再贴回体表；靠近盂肱关节的部分（关节盂、肩峰、喙突）与锁骨外端一起随肩带刚性运动，两者平滑过渡。
-   p 为左侧静止位置，返回胸廓坐标系中的当前位置。 */
-const SCAP_R=.125,SCAP_Q=SCAP_R*rad(180-132),SCAP_X=.13,SCAP_Y=1.43;
-function scapAt(p,ang,lift,shiftX=0){
-  if(!ang&&!lift&&!shiftX)return p.slice();
-  const c=Math.cos(ang),sn=Math.sin(ang),dx=p[0]-SCAP_X,dy=p[1]-SCAP_Y;
-  const rigid=[SCAP_X+dx*c-dy*sn+shiftX,SCAP_Y+dx*sn+dy*c+lift,p[2]],w=sm((.165-p[0])/.06);
-  if(w<=0)return rigid;
-  const [th,h]=unS(p),dq=SCAP_R*(Math.PI-th)-SCAP_Q;
-  const g=S(180-(SCAP_Q+dq*c-dy*sn+shiftX)/SCAP_R*180/Math.PI,SCAP_Y+dq*sn+dy*c+lift,h);
-  return[g[0]*w+rigid[0]*(1-w),g[1]*w+rigid[1]*(1-w),g[2]*w+rigid[2]*(1-w)];
-}
+// All scapular landmarks share one rigid frame, including muscle attachments.
+let shoulderState=shoulderKinematics({});
 
 // The clavicle is a rigid strut pivoting at SC, not a stretchable muscle tube.
 const clavicleRotation=new THREE.Quaternion(),clavicleVector=new THREE.Vector3(),clavicleOrigin=new THREE.Vector3(...CLAVICLE_SC);
@@ -634,9 +617,7 @@ function rebuild(P){
     }
     fill(build({...d,P:path,path:wrappedPath,frameNormal,w:d.w*scale,d:d.d*scale,transportFrame:true}));return;
   }
-  /* 肩胛骨当前相对胸廓的上回旋角与上提量（取自肩带骨段） */
-  const G=seg[sd('girdle')],ang=Math.abs(G.rotation.z),lift=G.position.y-(piv.girdleL.y-piv.thorax.y),shiftX=G.position.x*s-SCAP_X;
-  const scapNow=p=>scapAt(p,ang,lift,shiftX);
+  const scapNow=shoulderState.point;
   if(dy.clavicle){
     const R=d.geometry;
     for(let i=0;i<P.n;i++){
@@ -645,8 +626,13 @@ function rebuild(P){
     }
     return;
   }
-  if(dy.scap){   /* 肩胛骨本身：所有控制点都随肩胛骨滑动 */
-    fill(build(d.t==='s'?{...d,O:d.O.map(scapNow),I:d.I.map(scapNow)}:{...d,P:d.P.map(scapNow)}));return;
+  if(dy.scap){
+    const R=d.geometry;
+    for(let i=0;i<P.n;i++){
+      const j=3*i,b=scapNow(R.b.slice(j,j+3)),o=clavicleVector.fromArray(R.o,j).applyQuaternion(shoulderState.rotation);
+      P.b[j]=s*b[0];P.b[j+1]=b[1];P.b[j+2]=b[2];P.o[j]=s*o.x;P.o[j+1]=o.y;P.o[j+2]=o.z;
+    }
+    return;
   }
   const ref=sd(dy.ref),onScap=dy.ins==='scap',ins=onScap?ref:sd(dy.ins),c=piv[ins];
   _m.copy(SM[ref]).invert();
@@ -694,7 +680,7 @@ function rebuild(P){
       insertionFade=.1+.4*(1-clamp(aligned));
       const I3=footprint<1?I2.map(p=>p.map((x,k)=>Ic[k]+footprint*(x-Ic[k]))):I2;
       const M3=d.M.map((m,i)=>{
-        const r=rest[i],h=Math.max(0,need(O2[i],I3[i])+r.mound*Math.min(1,span(O2[i],I3[i])/r.span));
+        const r=rest[i],extension=sm(Math.max(0,_q.x)/.3),h=Math.max(0,need(O2[i],I3[i])+r.mound*Math.min(1,span(O2[i],I3[i])/r.span)*(1-.12*extension));
         return O2[i].map((x,k)=>(x+I3[i][k])/2+r.dir[k]*h);
       });
       /* 起点边与止点边转到同一直线上时（如外展 90° 的锁骨部），纤维会叠成一条线、失去肌腹宽度。
@@ -754,14 +740,17 @@ function rebuild(P){
       // Rotate the fan's transverse spread instead of linearly mixing opposing
       // origin/insertion edges, which collapses the clavicular sheet near 90°.
       const centre=pts=>crv(pts,.5),O0=centre(d.O),I0=centre(d.I),M0=centre(d.M),Oc=centre(O2),Ic=centre(I2),Mc=centre(M2);
-      const rotation=new THREE.Quaternion(),originRotation=clavicleRotation.clone(),spread=new THREE.Vector3(),originSpread=new THREE.Vector3(),columns=new Map();
+      // The shared fan uses the mean frame of its clavicular and sternal
+      // origins. Endpoint corrections retain their distinct attachments.
+      const rotation=new THREE.Quaternion(),spread=new THREE.Vector3(),originSpread=new THREE.Vector3(),columns=new Map();
       path=(u,v)=>{
         if(!columns.has(u)){
           const o=crv(d.O,u),i=crv(d.I,u),m=crv(d.M,u),moved=crv(O2,u);
+          const originRotation=new THREE.Quaternion().slerp(clavicleRotation,.6);
           originSpread.set(...o.map((x,k)=>x-O0[k])).applyQuaternion(originRotation);
-          columns.set(u,{o,i,m,moved,originOffset:originSpread.toArray()});
+          columns.set(u,{o,i,m,moved,originRotation,originOffset:originSpread.toArray()});
         }
-        const {o,i,m,moved,originOffset}=columns.get(u);
+        const {o,i,m,moved,originRotation,originOffset}=columns.get(u);
         const a=2*(v-.5)*(v-1),b=-4*v*(v-1),c=2*v*(v-.5);
         spread.set(...o.map((x,k)=>a*(x-O0[k])+b*(m[k]-M0[k])+c*(i[k]-I0[k])));
         rotation.copy(originRotation).slerp(loftRotation,v);spread.applyQuaternion(rotation);
@@ -887,17 +876,11 @@ makePart({t:'clavicle',name:'clavicle',bone:true,geometry:buildClavicle(),dyn:{r
 makePart({t:'manubrium',name:'manubrium',bone:true,mid:true,geometry:buildManubrium(),seg:'thorax'},boneMat);
 makePart({t:'t',bone:true,P:[[.095,.54,.054],[.095,.505,.06],[.095,.47,.052],[.095,.43,.044]],w:.027,d:.012,tau:.55,t0:0,t1:.3,ax:[.095,0],
   stops:[[0,'hip'],[.2,'hip'],[.7,'knee'],[1,'knee']]},boneMat);
-/* 肩胛骨：贴在胸廓背面第 2–7 肋的三角形骨板，随肩带上回旋 / 上提时沿胸廓滑动（见 scapAt）。
-   内侧缘距脊柱约 7 cm；肩胛冈自内侧缘斜向外上，延续为悬在肱骨头上方的肩峰，与锁骨外端相接；
-   关节盂朝外承接肱骨头；喙突向前伸出，供胸小肌、喙肱肌、肱二头肌短头附着。 */
-const SCAP={ref:'thorax',scap:true},scapBone=d=>makePart({...d,bone:true,dyn:SCAP},boneMat);
-scapBone({t:'s',T:.005,nu:9,nv:9,           /* 骨板：内侧缘（上角 → 下角）→ 外侧缘（盂上 → 盂下 → 下角） */
-  O:[S(161,1.474,.005),S(158,1.447,.005),S(155,1.39,.005),S(151,1.318,.005)],
-  I:[[.148,1.468,-.03],[.166,1.446,-.014],[.16,1.402,-.04],S(146,1.312,.005)]});
-scapBone({t:'t',P:[S(158,1.447,.011),S(146,1.452,.016),S(132,1.462,.018),[.168,1.48,-.045],[.187,1.489,-.027]],w:.006,d:.013,tau:1,nv:18});   /* 肩胛冈 */
-scapBone({t:'t',name:'acromion',P:[[.182,1.487,-.033],[.197,1.491,-.014],[.2,1.492,.004],ACROMION_CONTACT],w:.005,d:.012,tau:1,ax:[.15,0]}); /* 肩峰：内侧关节面邻接锁骨外端 */
-scapBone({t:'t',P:[[.146,1.434,-.032],[.159,1.432,-.019],[.168,1.431,-.008]],w:.017,d:.01,tau:1,ax:[.16,-.3]});                              /* 肩胛颈与关节盂 */
-scapBone({t:'t',P:[[.152,1.464,-.018],[.156,1.474,.006],[.166,1.461,.032]],w:.008,d:.008,tau:1,ax:[.1,0]});                                  /* 喙突 */
+// Rigid scapula and fibrocartilaginous glenoid rim share exactly the same frame.
+const SCAP={ref:'thorax',scap:true};
+makePart({name:'scapula',bone:true,geometry:buildScapula(),dyn:SCAP},boneMat);
+const labrumMat=new THREE.MeshStandardMaterial({color:0x8fb7ae,roughness:.72,side:THREE.DoubleSide});
+makePart({name:'glenoid-labrum',bone:true,geometry:buildGlenoidLabrum(),dyn:SCAP},labrumMat);
 
 /* ---------- 各肌肉的形状（左侧，自动镜像到右侧） ---------- */
 const sh=(O,I,T,o)=>({t:'s',O,I,T,...o}), tu=(P,w,d,o)=>({t:'t',P,w,d,...o,...(o?.pathStops?{dyn:{ref:'root',ins:'hip'}}:{})});
@@ -929,7 +912,7 @@ const SHAPES={
  /* 三角肌：三束共用一张较薄的肩部包覆曲面，按连续区间分开选取。
     肩峰附近保持圆弧，肌腹贴近上臂并逐渐收拢，避免曲线隆起与额外厚度叠成块状护肩。 */
  ...(()=>{
-   const O=[...[.66,.84,1].map(t=>clavicleAttachment(t,-.002,.007)),[.201,1.49,0],[.188,1.488,-.022],S(127,1.462,.005),S(150,1.447,.005)];
+   const O=[...[.66,.84,1].map(t=>clavicleAttachment(t,-.002,.007)),[.211,1.476,.003],[.201,1.472,-.024],scapularPoint(-.028,.015,-.028),scapularPoint(-.100,.009,-.008)];
    // Anterior border descends lateral to the pectoral rim, then covers its
    // humeral attachment. Keep the proximal clavicular triangle and distinct
    // insertions; the two muscle bellies are not fused across the groove.
@@ -938,24 +921,24 @@ const SHAPES={
    const head=(a,b)=>[sh(O,I,.016,{M,range:[a,b],wrap:false,dyn:{ref:'girdle',ins:'uarm',clavOrigins:3,m:.5,kmax:1.08,ball:HEAD},ax:[.185,0],nu:10,nv:14,t0:.04,t1:.14})];
    return {delt_ant:head(0,.35),delt_mid:head(.35,.65),delt_post:head(.65,1)};
  })(),
- trap:[sh([[.012,1.6,-.05],[.012,1.555,-.056],[.012,1.515,-.066]],[clavicleAttachment(.67,0,-.006),clavicleAttachment(.88,0,-.010),[.188,1.491,-.02]],.022,{M:[[.05,1.565,-.02],[.075,1.53,-.04],[.095,1.505,-.06]],dyn:{...ONSCAP,clavInsertions:2}}),
-   sh([S(178,1.505),S(178,1.46),S(178,1.415)],[[.188,1.489,-.024],S(127,1.466,.004),S(150,1.448,.004)],.018,{t0:.1,dyn:ONSCAP}),
-   sh([S(178,1.41),S(178,1.31),S(178,1.225)],[S(150,1.446,.004),S(153,1.44,.004),S(156,1.432,.004)],.014,{dyn:ONSCAP,t0:.12})],
+ trap:[sh([[.012,1.6,-.05],[.012,1.555,-.056],[.012,1.515,-.066]],[clavicleAttachment(.67,0,-.006),clavicleAttachment(.88,0,-.010),[.201,1.472,-.024]],.022,{M:[[.05,1.565,-.02],[.075,1.53,-.04],[.095,1.505,-.06]],dyn:{...ONSCAP,clavInsertions:2}}),
+   sh([S(178,1.505),S(178,1.46),S(178,1.415)],[[.201,1.472,-.024],scapularPoint(-.028,.015,-.028),scapularPoint(-.100,.009,-.008)],.018,{t0:.1,dyn:ONSCAP}),
+   sh([S(178,1.41),S(178,1.31),S(178,1.225)],[scapularPoint(-.100,.009,-.008),scapularPoint(-.112,.008,-.006),scapularPoint(-.119,.004,-.004)],.014,{dyn:ONSCAP,t0:.12})],
  /* 菱形肌：小菱形肌（C7–T1 → 肩胛冈根部）与大菱形肌（T2–T5 → 内侧缘至下角），纤维斜向外下，止点随肩胛骨滑动 */
- rhomboid:[sh([S(178,1.522,.012),S(178,1.502,.012)],[S(160,1.464,.01),S(158,1.448,.01)],.009,{dyn:ONSCAP,nu:4,nv:10,t0:.1,t1:.06,eu:[0,.7]}),
-   sh([S(178,1.497,.012),S(178,1.452,.012),S(178,1.405,.012)],[S(157,1.442,.01),S(154,1.385,.01),S(151,1.325,.01)],.011,{dyn:ONSCAP,nu:8,nv:10,t0:.1,t1:.06,eu:[.7,0]})],
- levator:[tu([S(118,1.59,.003),S(142,1.535,.006),S(161,1.476,.009)],.011,.008,{dyn:ONSCAP,tau:.5,t0:.05,t1:.12})],
+ rhomboid:[sh([S(178,1.522,.012),S(178,1.502,.012)],[scapularPoint(-.116,.025,-.003),scapularPoint(-.120,.010,-.003)],.009,{dyn:ONSCAP,nu:4,nv:10,t0:.1,t1:.06,eu:[0,.7]}),
+   sh([S(178,1.497,.012),S(178,1.452,.012),S(178,1.405,.012)],[scapularPoint(-.119,.004,-.003),scapularPoint(-.113,-.055,-.003),scapularPoint(-.085,-.122,-.003)],.011,{dyn:ONSCAP,nu:8,nv:10,t0:.1,t1:.06,eu:[.7,0]})],
+ levator:[tu([S(118,1.59,.003),S(142,1.535,.006),scapularPoint(-.115,.036,-.003)],.011,.008,{dyn:ONSCAP,tau:.5,t0:.05,t1:.12})],
  /* 肩袖：起于肩胛骨（随肩胛骨滑动），肌腱包绕肱骨头，止于大、小结节 */
- supra:[tu([S(158,1.463,.012),S(146,1.472,.016),S(134,1.48,.014),[.178,1.482,-.014],[.206,1.47,-.002]],.017,.011,{dyn:CUFF,ax:[.1,.3],t0:.06,t1:.3,nv:20})],
- subscap:[sh([S(122,1.445,.003),S(120,1.4,.003),S(124,1.352,.003)],[[.192,1.452,.03],[.195,1.438,.033],[.197,1.424,.032]],.012,{dyn:CUFF,nu:8,nv:12,t0:.05,t1:.22})],
+ supra:[tu([scapularPoint(-.100,.025,-.005),scapularPoint(-.065,.028,-.007),scapularPoint(-.022,.024,-.009),[.184,1.459,-.009],[.220,1.432,-.003]],.017,.011,{dyn:CUFF,ax:[.1,.3],t0:.06,t1:.3,nv:20})],
+ subscap:[sh([scapularPoint(-.100,.008,.004),scapularPoint(-.095,-.042,.009),scapularPoint(-.080,-.100,.005)],[[.192,1.452,.03],[.195,1.438,.033],[.197,1.424,.032]],.012,{dyn:CUFF,nu:8,nv:12,t0:.05,t1:.22})],
  // The belly guide follows the moving endpoint halfway, so elevation does not
  // pull a fixed low guide into a hairpin. Retain 3 mm of extra wrap clearance.
  lat:[sh([S(177,1.3),S(177,1.17),S(174,1.04),S(152,.995),S(122,1)],[[.176,1.365,.012],[.177,1.355,.014],[.178,1.345,.016],[.179,1.335,.018],[.18,1.325,.02]],.024,
    {M:[S(128,1.335,.006),S(122,1.275,.01),S(116,1.21,.01),S(116,1.15,.008),S(114,1.09,.006)],dyn:{ref:'thorax',ins:'uarm',st:TT,ball:HEAD+.003,stableSide:true,md:true,fixedTendons:true},nu:14,nv:36,t0:.22,t1:.1})],
- teres:[tu([S(147,1.325,.014),[.165,1.358,-.044],[.184,1.37,.008]],.027,.021,{dyn:CUFF,t0:.05,t1:.2,ax:[.1,0]})],
- infra:[sh([S(157,1.437,.011),S(155,1.395,.011),S(152,1.345,.011)],[[.203,1.462,-.026],[.208,1.452,-.03],[.211,1.441,-.032]],.013,
-   {M:[S(140,1.447,.016),S(138,1.416,.02),S(137,1.386,.016)],dyn:CUFF,nu:9,nv:14,t0:.05,t1:.22})],
- teres_minor:[tu([S(142,1.368,.012),[.165,1.402,-.056],[.21,1.428,-.036]],.015,.012,{dyn:CUFF,ax:[.1,0],t1:.22})],
+ teres:[tu([scapularPoint(-.080,-.119,-.004),[.165,1.358,-.044],[.184,1.37,.008]],.027,.021,{dyn:CUFF,t0:.05,t1:.2,ax:[.1,0]})],
+ infra:[sh([scapularPoint(-.112,-.003,-.004),scapularPoint(-.105,-.050,-.004),scapularPoint(-.082,-.108,-.004)],[[.203,1.462,-.026],[.208,1.452,-.03],[.211,1.441,-.032]],.013,
+   {M:[scapularPoint(-.045,-.005,-.010),scapularPoint(-.042,-.035,-.010),scapularPoint(-.035,-.060,-.008)],dyn:CUFF,nu:9,nv:14,t0:.05,t1:.22})],
+ teres_minor:[tu([scapularPoint(-.040,-.073,-.004),[.165,1.402,-.056],[.21,1.428,-.036]],.015,.012,{dyn:CUFF,ax:[.1,0],t1:.22})],
  /* 竖脊肌三柱：棘肌（贴棘突）、最长肌（中间、最粗）、髂肋肌（外侧，向上逐节止于肋角） */
  erector:[tu([S(176,1.1,.003),S(176,1.24,.006),S(176,1.38,.006),S(176,1.475,.002)],.011,.009,{stops:TT,t0:.1,t1:.1,tau:.4,nv:22}),
    tu([S(173,.975,.004),S(171,1.08,.01),S(170,1.21,.01),S(169,1.35,.007),S(170,1.47,.003),S(166,1.545,.002)],.021,.016,{stops:TT,t0:.08,t1:.14,tau:.4,g:.7,nv:32}),
@@ -1147,10 +1130,7 @@ function setCol(m,hex,tendHex){
 
 /* ---------- 姿态 ---------- */
 const Lt=.43,Ls=.42,QI=new THREE.Quaternion();
-const _eu=new THREE.Euler(0,0,0,'YZX'),_qh=new THREE.Quaternion(),_qg=new THREE.Quaternion(),_Z=new THREE.Vector3(0,0,1);
-const clavicleAxis=new THREE.Vector3(...CLAVICLE_AC).sub(new THREE.Vector3(...CLAVICLE_SC)),clavicleSpan=clavicleAxis.length();
-clavicleAxis.normalize();
-const clavicleTarget=new THREE.Vector3(),clavicleTwist=new THREE.Quaternion();
+const _eu=new THREE.Euler(0,0,0,'YZX'),_qh=new THREE.Quaternion(),_qg=new THREE.Quaternion();
 function applyPose(p,side){
   const a=rad(p.thighA),b=rad(p.shinB),T=rad(p.tilt);
   let ry=0,rz=0;
@@ -1159,26 +1139,18 @@ function applyPose(p,side){
   seg.root.rotation.x=T;
   seg.root.position.set(0,.08+Ls*Math.cos(b)+Lt*Math.cos(a)+.05*Math.cos(T)+ry, Ls*Math.sin(b)-Lt*Math.sin(a)+.05*Math.sin(T)+rz);
   seg.lumbar.rotation.x=seg.thorax.rotation.x=rad(p.trunk)*.5;
+  shoulderState=shoulderKinematics(p);
+  clavicleRotation.copy(shoulderState.clavicleRotation);
   for(const [S,s] of [['L',1],['R',-1]]){
     const sh=seg['shoulder'+S];
-    /* 肩肱节律：手臂抬高时肩胛骨（连同锁骨外端、肩峰）上回旋，约占总幅度的 1/3；其余由盂肱关节完成 */
-    const elev=Math.acos(Math.min(1,Math.max(-1,Math.cos(rad(p.shFlex))*Math.cos(rad(p.shAbd)))))*180/Math.PI,ths=s*rad(58)*sm((elev-25)/150);
-    seg['girdle'+S].rotation.z=ths;_qg.setFromAxisAngle(_Z,ths).invert();
+    // GH is the residual rotation: requested elevation is never counted twice.
+    const q=shoulderState.rotation,g=seg['girdle'+S],centre=shoulderState.point([.13,1.43,0]);
+    g.quaternion.set(q.x,s*q.y,s*q.z,q.w);
+    g.position.set(s*centre[0],centre[1]-piv.thorax.y,centre[2]);
+    _qg.copy(g.quaternion).invert();
     _eu.set(-rad(p.shFlex),-s*rad(p.shHoriz),s*rad(p.shAbd));_qh.setFromEuler(_eu);sh.quaternion.copy(_qg).multiply(_qh);
     seg['uarm'+S].rotation.y=s*rad(p.shRot);
     seg['elbow'+S].rotation.x=-rad(p.elbow);
-    seg['girdle'+S].position.y=.21+p.shrug*.045;
-    // Preserve the SC–AC distance. A rigid clavicle cannot shorten when the scapula rotates.
-    // Translate the girdle and the scapular surface together so AC stays attached.
-    const angle=Math.abs(ths),rawAC=scapAt(CLAVICLE_AC,angle,p.shrug*.045);
-    const dy=rawAC[1]-CLAVICLE_SC[1],dz=rawAC[2]-CLAVICLE_SC[2];
-    const acX=CLAVICLE_SC[0]+Math.sqrt(Math.max(1e-8,clavicleSpan*clavicleSpan-dy*dy-dz*dz));
-    seg['girdle'+S].position.x=s*(SCAP_X+acX-rawAC[0]);
-    clavicleTarget.set(acX-CLAVICLE_SC[0],dy,dz).normalize();
-    clavicleRotation.setFromUnitVectors(clavicleAxis,clavicleTarget);
-    // Approximate posterior axial rotation during elevation (up to ~29 degrees).
-    clavicleTwist.setFromAxisAngle(clavicleAxis,-angle*.5);
-    clavicleRotation.multiply(clavicleTwist);
     const on=(!side||side===S)?1:0;
     const hip=seg['hip'+S];
     hip.rotation.set(...hipRotation(p,s,!!on));

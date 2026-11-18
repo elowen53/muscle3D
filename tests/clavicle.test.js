@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { Vector3 } from 'three'
 import { createAnatomyModel, REST_POSE, actionPose } from '../src/lib/anatomy-model.js'
 import { ACTIONS } from '../src/data/anatomy.js'
-import { buildClavicle, claviclePoint, CLAVICLE_SC, CLAVICLE_AC } from '../src/lib/clavicle.js'
+import { buildClavicle, claviclePoint, CLAVICLE_SC, CLAVICLE_AC, ACROMION_CONTACT } from '../src/lib/clavicle.js'
 
 const distance=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]))
 const model=createAnatomyModel()
@@ -59,9 +59,8 @@ test('all actions preserve rigid bone dimensions, SC anchoring, AC contact and b
       for(const [a,b,d] of lengths)assert.ok(Math.abs(distance(point(p,a),point(p,b))-d)<1e-6,`${label}: bone stretched`)
       const sc=new Vector3(p.s*CLAVICLE_SC[0],CLAVICLE_SC[1],CLAVICLE_SC[2]).sub(model.piv.thorax).applyMatrix4(model.seg.thorax.matrixWorld).toArray()
       assert.ok(distance(ringCentre(p,0),sc)<1e-6,`${label}: SC detached`)
-      const acromion=model.parts.find(q=>q.d.name==='acromion'&&q.s===p.s)
-      const end=acromion.n-1,ac=Array.from(acromion.b.slice(end*3,end*3+3))
-      const contact=new Vector3(...ac).sub(model.piv.thorax).applyMatrix4(model.seg.thorax.matrixWorld).toArray()
+      const contact=new Vector3(p.s*ACROMION_CONTACT[0],ACROMION_CONTACT[1],ACROMION_CONTACT[2])
+        .sub(model.piv['girdle'+side]).applyMatrix4(model.seg['girdle'+side].matrixWorld).toArray()
       assert.ok(Math.abs(distance(ringCentre(p,64),contact)-.003)<1e-6,`${label}: AC separated`)
       assert.ok(p.geo.attributes.normal.array.every(Number.isFinite),`${label}: invalid normal`)
     }

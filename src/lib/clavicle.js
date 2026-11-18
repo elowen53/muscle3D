@@ -4,11 +4,11 @@ import { CatmullRomCurve3, Vector3, Shape, ExtrudeGeometry } from 'three'
 // A representative adult, scaled to the atlas (not a patient-specific reconstruction).
 // Bernat et al. 2014, doi:10.1002/ca.22288; see docs/clavicle-anatomy.md.
 export const CLAVICLE_SC = Object.freeze([.026, 1.482, .066])
-export const CLAVICLE_AC = Object.freeze([.179, 1.490, .019])
-export const ACROMION_CONTACT = Object.freeze([.182, 1.490, .019])
+export const CLAVICLE_AC = Object.freeze([.179, 1.478, .019])
+export const ACROMION_CONTACT = Object.freeze([.182, 1.478, .019])
 const path = new CatmullRomCurve3([
   CLAVICLE_SC, [.050, 1.483, .073], [.080, 1.483, .068],
-  [.110, 1.484, .047], [.140, 1.487, .025], [.161, 1.489, .017], CLAVICLE_AC,
+  [.110, 1.481, .047], [.140, 1.479, .025], [.161, 1.478, .017], CLAVICLE_AC,
 ].map(p => new Vector3(...p)), false, 'centripetal')
 // Arc-length stations: superior/inferior and anterior/posterior SEMI-diameters.
 const sections = [[0,.009,.0105],[.10,.008,.009],[.35,.006,.0065],

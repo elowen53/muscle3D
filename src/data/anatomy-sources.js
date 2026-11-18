@@ -14,6 +14,7 @@ export const ANATOMY_SOURCES = {
   lowerText: { label:'OpenStax A&P 2e §11.6 · 骨盆带与下肢肌肉', kind:'开放教材', url:'https://openstax.org/books/anatomy-and-physiology-2e/pages/11-6-appendicular-muscles-of-the-pelvic-girdle-and-lower-limbs' },
   supraspinatus: { label:'Reed 等，2013 · 冈上肌是否独立启动外展？', kind:'肌电研究', url:'https://pubmed.ncbi.nlm.nih.gov/23265661/' },
   shoulderMotion: { label:'Ludewig 等，2009 · 多平面上举的肩复合体运动', kind:'体内运动学研究', url:'https://pmc.ncbi.nlm.nih.gov/articles/PMC2657311/' },
+  shoulderRhythm: { label:'Braman 等，2009 · 上举与回落的肩肱节律', kind:'体内运动学研究', url:'https://pubmed.ncbi.nlm.nih.gov/19395283/' },
   bench: { label:'Rodríguez-Ridao 等，2020 · 卧推倾角与肌电活动', kind:'肌电研究', url:'https://pubmed.ncbi.nlm.nih.gov/33049982/' },
   triceps: { label:'Maeo 等，2023 · 过顶位与体侧位伸肘训练', kind:'12 周训练研究', url:'https://pubmed.ncbi.nlm.nih.gov/35819335/' },
   hamstrings: { label:'Maeo 等，2021 · 坐姿与俯卧腿弯举', kind:'12 周训练研究', url:'https://pmc.ncbi.nlm.nih.gov/articles/PMC7969179/' },

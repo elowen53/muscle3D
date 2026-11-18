@@ -82,9 +82,12 @@ function paint(){
 }
 
 const cam={theta:rad(25),phi:rad(84),dist:4.5,tx:0,ty:.92,goal:null};
+const shoulderTarget=new THREE.Vector3();
 function updCam(){
   const sp=Math.sin(cam.phi),following=st.view.focus==='pelvis';
-  const targetY=cam.ty+(following?seg.root.position.y-.98:0),targetZ=following?seg.root.position.z:0;
+  const shoulderFocus=st.view.focus==='shoulder';
+  if(shoulderFocus)shoulderTarget.set(0,.21,0).applyMatrix4(seg.thorax.matrixWorld);
+  const targetY=cam.ty+(following?seg.root.position.y-.98:shoulderFocus?shoulderTarget.y-1.43:0),targetZ=following?seg.root.position.z:shoulderFocus?shoulderTarget.z:0;
   camera.position.set(cam.tx+cam.dist*sp*Math.sin(cam.theta),targetY+cam.dist*Math.cos(cam.phi),targetZ+cam.dist*sp*Math.cos(cam.theta));
   camera.lookAt(cam.tx,targetY,targetZ);
   key.position.copy(camera.position).add(new THREE.Vector3(1.5,3,0).applyAxisAngle(new THREE.Vector3(0,1,0),cam.theta));
@@ -148,7 +151,7 @@ function hoverAt(e){
 }
 const unsubscribe=store.subscribe(()=>{
   const next=store.getSnapshot();
-  if(next.view.focus!==st.view.focus){cam.ty=next.view.focus==='pelvis'?.97:.92;cam.dist=next.view.focus==='pelvis'?.85:4.5;cam.tx=0;}
+  if(next.view.focus!==st.view.focus){cam.ty=next.view.focus==='pelvis'?.97:next.view.focus==='shoulder'?1.43:.92;cam.dist=next.view.focus==='pelvis'?.85:next.view.focus==='shoulder'?1.25:4.5;cam.tx=0;}
   if(next.view.version!==st.view.version)cam.goal=rad(next.view.angle);
   if(next.spin&&!st.spin)cam.goal=null;
   if(next.action!==st.action){time=0;progress=0;direction=0;}
@@ -162,6 +165,7 @@ const unsubscribe=store.subscribe(()=>{
 if(st.action){progress=st.seek.progress;time=seekTime(progress);}
 cam.goal=rad(st.view.angle);
 if(st.view.focus==='pelvis'){cam.ty=.97;cam.dist=.85;}
+if(st.view.focus==='shoulder'){cam.ty=1.43;cam.dist=1.25;}
 let last=performance.now(),first=true,previousSide,lastSkinnedSide;
 function frame(now){
   if(disposed)return;

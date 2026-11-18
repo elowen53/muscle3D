@@ -66,6 +66,7 @@ export function createAtlasStore() {
     clearSelection: () => emit({ muscle: null, action: null }),
     lookFrom: (angle) => emit({ view: view(angle,state.view.focus), spin: false }),
     focusPelvis: () => emit({ skeleton: true, spin: false, view: view(25,state.view.focus==='pelvis'?null:'pelvis') }),
+    focusShoulder: () => emit({ skeleton: true, spin: false, view: view(150,state.view.focus==='shoulder'?null:'shoulder') }),
     togglePlaying: () => emit({ playing: !state.playing }),
     toggleSkeleton: () => emit({ skeleton: !state.skeleton }),
     toggleDeep: () => {
