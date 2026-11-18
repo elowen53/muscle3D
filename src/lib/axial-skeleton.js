@@ -98,6 +98,10 @@ export function ribLandmarks(number,side=1) {
   return [[v.width*.86,y,z-.004],[.037,y,z-v.depth-.016],[width*.65,y-.012,-.083],[width,y-.033,-.014],[endX,endY,endZ]].map(([x,y,z])=>[x*side,y,z])
 }
 
+export function buildRibGeometry(number, side=1) {
+  return sweep(ribLandmarks(number, side), number===1?.004:.003, number===1?.006:.005)
+}
+
 let templates
 function getTemplates() {
   if(!templates) {
@@ -162,7 +166,7 @@ export function createAxialSkeleton(boneMaterial) {
   rigid.push({mesh:add('xiphoid',sweep([[0,1.305,.088],[0,1.290,.085],[0,1.279,.078]],.004,.003,12)),anchor:thorax})
   for(let number=1;number<=12;number++)for(const s of [-1,1]) {
     const side=s>0?'L':'R',points=ribLandmarks(number,s),anchor=VERTEBRAE[number+6].center
-    const mesh=add(`rib-${number}${side}`,sweep(points,number===1?.004:.003,number===1?.006:.005))
+    const mesh=add(`rib-${number}${side}`,buildRibGeometry(number,s))
     rigid.push({mesh,anchor})
     const start=points.at(-1)
     const end=number<=7?[s*(number===1?.019:.014),start[1],number===1?.072:.088]:number<=10?ribLandmarks(number-1,s).at(-1):[start[0]+s*.006,start[1]-.004,start[2]+.006]

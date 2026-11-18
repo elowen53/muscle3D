@@ -8,7 +8,7 @@ import { buildHead, MASTOID_TIP } from './head-neck.js';
 import { buildPelvisBones, PELVIS, PELVIC_LANDMARKS, FEMUR_LANDMARKS, iliacPoint, hipRotation } from './pelvis.js';
 import { shoulderKinematics } from './shoulder-kinematics.js';
 import { buildScapula, buildGlenoidLabrum, scapularPoint } from './scapula.js';
-import { cuffSheet } from './rotator-cuff.js';
+import { cuffSheet, guideSupraspinatus } from './rotator-cuff.js';
 import { tensorFasciaeLatae } from './tensor-fasciae-latae.js';
 import { buildHandsAndFeet, TOE_JOINTS, FOREFOOT_SUPPORT } from './hands-feet.js';
 import { buildKneeBones, positionPatella, tibialGlide, KNEE, PATELLA, PATELLAR_APEX, TUBEROSITY, FIBULAR_HEAD } from './knee.js';
@@ -893,6 +893,10 @@ function skinAll({visibleOnly=false}={}){
     }
     const b=P.b,o=P.o,pos=P.pos,prs=P.pairs,pi=P.pr,w=P.w;
     for(let i=0,j=0;i<P.n;i++,j+=3){const pr=prs[pi[i]],c=pr.c;xf(pr,w[i],b[j]-c.x+k*o[j],b[j+1]-c.y+k*o[j+1],b[j+2]-c.z+k*o[j+2],pos,j);}
+    if(P.m?.id==='supra'){
+      const side=P.s>0?'L':'R';
+      guideSupraspinatus(P,SQ['girdle'+side],shoulderState,seg['uarm'+side].rotation.y);
+    }
     P.geo.attributes.position.needsUpdate=true;updateDeformedNormals(P.geo);
     if(P.seam)smoothMuscleSeam(P.geo,P.seam,P.seamCount);
     P.lastSkin=skinVersion;

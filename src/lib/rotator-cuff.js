@@ -29,6 +29,46 @@ const regions={
   },
 }
 const lerp=(a,b,t)=>a+(b-a)*t
+const originEnd = .45, insertionStart = .90
+const smoothstep = x => {
+  const t = Math.max(0, Math.min(1, x))
+  return t * t * (3 - 2 * t)
+}
+
+function guideWeight(v, start, rise, fall, end) {
+  return smoothstep((v - start) / (rise - start)) * smoothstep((end - v) / (end - fall))
+}
+
+// Guide both skin layers along the same path in the moving scapular frame.
+// Each window has zero slope where it meets the adjoining span or footprint.
+export function guideSupraspinatus(part, scapulaRotation, { elevation, plane }, humeralTwist) {
+  const { pos, geo, s } = part
+  const uv = geo.attributes.uv
+  const axial = humeralTwist * s * 180 / Math.PI
+  const coronal = smoothstep((elevation - 145) / 14) * (1 - smoothstep(plane / 9))
+    * (1 - smoothstep(Math.abs(axial) / 24))
+  const overhead = smoothstep((elevation - 138) / 12) * smoothstep((axial - 45) / 35)
+  const offset = new Vector3()
+  for (let i = 0; i < uv.count; i++) {
+    const v = uv.getY(i)
+    if (v <= originEnd || v >= insertionStart) continue
+    const exit = guideWeight(v, originEnd, .475, .495, .56)
+    const spine = guideWeight(v, .55, .62, .663, .75)
+    const rim = coronal * guideWeight(v, .76, .85, .87, insertionStart)
+    const tubercle = overhead * guideWeight(v, .70, .75, .83, insertionStart)
+    // Millimetre-scale clearance at the fossa exit, under the scapular spine,
+    // past the glenoid rim, and over the externally rotated greater tubercle.
+    offset.set(
+      s * (.70 * exit + .90 * spine + .64 * rim - .27 * tubercle),
+      .45 * exit + .25 * spine - .48 * rim + .90 * tubercle,
+      -.75 * exit + .70 * spine - .28 * rim - .30 * tubercle,
+    ).multiplyScalar(.001).applyQuaternion(scapulaRotation)
+    pos[3 * i] += offset.x
+    pos[3 * i + 1] += offset.y
+    pos[3 * i + 2] += offset.z
+  }
+}
+
 function fibreAt(rows,u) {
   return rows[0].map((point,j)=>point.map((x,k)=>{
     const middle=rows[1][j][k], end=rows[2][j][k]
@@ -77,9 +117,9 @@ export function cuffSheet(id) {
   const middleInsertion=insertion(id,.5,0)
   const path=(u,v)=>{
     const {onBlade,leavingBlade,route}=column(u)
-    if(v<=.45)return onBlade(v/.45)
-    if(v<.60)return leavingBlade((v-.45)/.15)
-    if(v>=.90)return insertion(id,u,(v-.90)/.10)
+    if(v<=originEnd)return onBlade(v/originEnd)
+    if(v<.60)return leavingBlade((v-originEnd)/.15)
+    if(v>=insertionStart)return insertion(id,u,(v-insertionStart)/.10)
     return route.getPoint(.25+.75*(v-.60)/.30).toArray()
   }
   return {
@@ -91,6 +131,6 @@ export function cuffSheet(id) {
       const t=Math.max(0,Math.min(1,(v-.55)/.27))
       return {h:1-.85*t*t*(3-2*t),t:0,posteriorH:0}
     },
-    stops:[[0,'girdle'],[glide,'girdle'],[.90,'uarm'],[1,'uarm']],
+    stops:[[0,'girdle'],[glide,'girdle'],[insertionStart,'uarm'],[1,'uarm']],
   }
 }

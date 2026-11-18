@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Vector3, Quaternion, Euler, Raycaster } from 'three'
+import { Vector3, Quaternion, Euler, Raycaster, Triangle } from 'three'
 import { buildScapula, scapulaField, SCAPULAR_LANDMARKS, glenoidPoint } from '../src/lib/scapula.js'
 import { SHOULDER, SCAPULA_REST, shoulderKinematics } from '../src/lib/shoulder-kinematics.js'
 import { armBoneField } from '../src/lib/arm-bones.js'
@@ -112,13 +112,52 @@ test('broad cuff origin beds and tubercle insertions stay on their respective bo
         point.fromArray(part.pos,3*a).add(local.fromArray(part.pos,3*b)).add(local.fromArray(part.pos,3*c)).divideScalar(3)
         local.copy(point).applyMatrix4(inverseBlade).add(model.piv[blade])
         // Allow one quarter of the 1.6 mm bone grid for a planar mesh face.
-        assert.ok(scapulaField(part.s*local.x,local.y,local.z)>-.0004,`${id}: free span enters scapula`)
+        assert.ok(scapulaField(part.s*local.x,local.y,local.z)>-.0004,`${action.id}/${t}/${side}/${id}: free span enters scapula`)
         point.applyMatrix4(inverseArm).add(model.piv[arm])
-        assert.ok(armBoneField('humerus',part.s*point.x,point.y,point.z)>-.0004,`${id}: free span enters humerus`)
+        assert.ok(armBoneField('humerus',part.s*point.x,point.y,point.z)>-.0004,`${action.id}/${t}/${side}/${id}: free span enters humerus`)
       }
     }
   }
   assert.ok(areas.infra>2*areas.supra && areas.subscap>2*areas.supra)
+})
+
+test('the supraspinatus guide clears the bones and keeps both footprints attached',()=>{
+  const tendons=model.parts.filter(p=>p.m?.id==='supra')
+  const flexion=ACTIONS.find(a=>a.id==='sh_flex'),press=ACTIONS.find(a=>a.id==='ohp')
+  const presets=[
+    ...[7,160,162.5,165,167.5,170,172.5,175].map(angle=>[{...REST_POSE,shAbd:angle},`abduction ${angle}°`]),
+    ...[0,.5,1].map(t=>[actionPose(flexion,t),`flexion ${t}`]),
+    ...[0,.87,.889,.92,1].map(t=>[actionPose(press,t),`press ${t}`]),
+  ]
+  const point=new Vector3(),sample=new Vector3(),rest=new Vector3(),anchor=new Vector3()
+  for(const [p,label] of presets){
+    pose(p)
+    for(const part of tendons){
+      const side=part.s>0?'L':'R',blade='girdle'+side,arm='uarm'+side
+      const inverseBlade=model.seg[blade].matrixWorld.clone().invert()
+      const inverseArm=model.seg[arm].matrixWorld.clone().invert()
+      const toRest=(point,inverse,segment)=>rest.copy(point).applyMatrix4(inverse).add(model.piv[segment])
+      const uv=part.geo.attributes.uv,index=part.geo.index.array
+      for(let i=part.n/2;i<part.n;i++){
+        const v=uv.getY(i)
+        if(v>.45&&v<.9)continue
+        point.fromArray(part.pos,3*i)
+        const fixed=v<=.45?toRest(point,inverseBlade,blade):toRest(point,inverseArm,arm)
+        assert.ok(fixed.distanceTo(anchor.fromArray(part.b,3*i))<.000001,`${label}/${side}: footprint moved`)
+      }
+      for(let i=0;i<index.length;i+=3){
+        const a=index[i],b=index[i+1],c=index[i+2]
+        if([a,b,c].some(j=>uv.getY(j)<=.45||uv.getY(j)>=.9))continue
+        sample.fromArray(part.pos,3*a).multiplyScalar(.25)
+          .addScaledVector(point.fromArray(part.pos,3*b),.25)
+          .addScaledVector(point.fromArray(part.pos,3*c),.5)
+        const s=toRest(sample,inverseBlade,blade)
+        assert.ok(scapulaField(part.s*s.x,s.y,s.z)>-.00005,`${label}/${side}: tendon enters scapula`)
+        const h=toRest(sample,inverseArm,arm)
+        assert.ok(armBoneField('humerus',part.s*h.x,h.y,h.z)>-.00005,`${label}/${side}: tendon enters humerus`)
+      }
+    }
+  }
 })
 
 test('the whole motion arc is smooth and plane dependent, without a frozen setting phase or fixed 2:1 ratio',()=>{
@@ -135,7 +174,7 @@ test('the whole motion arc is smooth and plane dependent, without a frozen setti
   assert.ok(at(150).posteriorTilt>20)
   assert.notEqual(at(90).upward,shoulderKinematics({shFlex:90}).upward)
   assert.ok(shoulderKinematics({shFlex:-50}).upward < at(50).upward,'posterior reach has a smaller upward arc')
-  for(const e of [30,60,90,120,150]){
+  for(const e of [30,60,90,116,120,124,150,151,160,165,170,175]){
     const eps=.001,left=(at(e).upward-at(e-eps).upward)/eps,right=(at(e+eps).upward-at(e).upward)/eps
     assert.ok(Math.abs(left-right)<.001,'C1 join')
   }
@@ -151,7 +190,9 @@ test('the nine shoulder presets drive the expected scapulothoracic motion',()=>{
       assert.ok(direction*(next.posteriorTilt-prev.posteriorTilt)>=-1e-9,id)
     }
   }
-  assert.ok(state('sh_abd',1).internalDelta<state('sh_abd',0).internalDelta)
+  const abduction=angle=>shoulderKinematics({shAbd:angle})
+  assert.ok(abduction(90).internalDelta<abduction(7).internalDelta)
+  assert.ok(abduction(175).internalDelta>abduction(160).internalDelta)
   const start=state('sh_ext',0),middle=state('sh_ext',.6),end=state('sh_ext',1)
   assert.ok(middle.posteriorTilt>start.posteriorTilt && end.posteriorTilt<middle.posteriorTilt)
   assert.ok(end.upward>start.upward && end.internalDelta<start.internalDelta)
@@ -228,8 +269,50 @@ test('rib surfaces clear the scapula in isolated raises and all presets that mov
   const shoulderInputs=['shAbd','shFlex','shRot','shHoriz','shrug']
   for(const action of ACTIONS){
     if(!shoulderInputs.some(key=>key in (action.from??{}) || key in action.to))continue
-    for(let i=0;i<=50;i++)check(actionPose(action,i/50),`${action.id}/${i}`)
+    const steps=['sh_abd','sh_flex','ohp'].includes(action.id)?360:50
+    for(let i=0;i<=steps;i++)check(actionPose(action,i/steps),`${action.id}/${i}/${steps}`)
   }
+})
+
+test('the 150 degree raises and terminal abduction keep the inferior scapular angle near the model chest wall',()=>{
+  const walls=model.parts.filter(p=>p.d.t==='torso')
+  const landmark=new Vector3(...SCAPULAR_LANDMARKS.inferior)
+  const vertex=new Vector3(), closest=new Vector3(), triangle=new Triangle()
+  let nearestRestVertex, nearestDistance=Infinity
+  for(let i=0;i<R.b.length;i+=3){
+    vertex.fromArray(R.b,i)
+    const distance=vertex.distanceToSquared(landmark)
+    if(distance<nearestDistance){nearestDistance=distance;nearestRestVertex=i/3}
+  }
+  function check(p,label,maxGap){
+    pose(p)
+    for(const scapula of scapulae){
+      const tip=new Vector3(...point(scapula,nearestRestVertex))
+      let gap=Infinity
+      for(const part of walls){
+        const index=part.geo.index.array
+        for(let i=0;i<index.length;i+=3){
+          triangle.a.fromArray(part.pos,3*index[i])
+          triangle.b.fromArray(part.pos,3*index[i+1])
+          triangle.c.fromArray(part.pos,3*index[i+2])
+          triangle.closestPointToPoint(tip,closest)
+          gap=Math.min(gap,tip.distanceTo(closest))
+        }
+      }
+      assert.ok(gap>.010&&gap<maxGap,`${label}: tip clearance is ${gap*1000} mm`)
+    }
+  }
+  for(const action of ACTIONS.filter(a=>['sh_abd','sh_flex','ohp'].includes(a.id))){
+    // Solve for true humerothoracic elevation, including the flexion pose's small abduction offset.
+    let from=0,to=1
+    for(let i=0;i<24;i++){
+      const mid=(from+to)/2
+      if(shoulderKinematics(actionPose(action,mid)).elevation<150)from=mid
+      else to=mid
+    }
+    check(actionPose(action,(from+to)/2),`${action.id}/150°`,.029)
+  }
+  for(const angle of [160,165,170,175])check({...REST_POSE,shAbd:angle},`sh_abd/${angle}°`,.034)
 })
 
 test('shoulder focus survives action and view switches and returns to the full body',()=>{
