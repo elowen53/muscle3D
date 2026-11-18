@@ -8,6 +8,7 @@ import { buildPelvisBones, PELVIS, PELVIC_LANDMARKS, FEMUR_LANDMARKS, iliacPoint
 import { shoulderKinematics } from './shoulder-kinematics.js';
 import { buildScapula, buildGlenoidLabrum, scapularPoint } from './scapula.js';
 import { cuffSheet } from './rotator-cuff.js';
+import { tensorFasciaeLatae } from './tensor-fasciae-latae.js';
 import { buildKneeBones, positionPatella, tibialGlide, KNEE, PATELLA, PATELLAR_APEX, TUBEROSITY, FIBULAR_HEAD } from './knee.js';
 
 export const POSE_KEYS=['shFlex','shAbd','shHoriz','shRot','elbow','shrug','trunk','hipFlex','hipAbd','knee','ankle','tiptoe','thighA','shinB','tilt'];
@@ -183,7 +184,13 @@ function torsoW(y){
 function wAt(st,v,y){
   let i=0;while(i<st.length-2&&v>=st[i+1][0])i++;
   let A=st[i][1],B=st.length>1?st[i+1][1]:A,w=0;
-  if(st.length>1){w=sm((v-st[i][0])/(st[i+1][0]-st[i][0]));if(v>=st[st.length-1][0]){A=B;w=0;}}
+  if(st.length>1){
+    const t=clamp((v-st[i][0])/(st[i+1][0]-st[i][0]));
+    w=sm(t);
+    // A stop may mix linear and eased weighting across this interval.
+    if(st[i][2]!==undefined)w=t+(w-t)*st[i][2];
+    if(v>=st[st.length-1][0]){A=B;w=0;}
+  }
   if(A===B)return A==='T'?torsoW(y):[A,A,0];
   if(A==='T')A=TSEG(y);if(B==='T')B=TSEG(y);return[A,B,w];
 }
@@ -1035,7 +1042,7 @@ const SHAPES={
    [[.145,.928,-.025],[.153,.923,-.012],[.155,.916,.004],[.149,.908,.020]],.019,
    {name:'gluteus-medius',M:[S(129,.984,.010),S(110,.995,.012),S(90,.987,.012),S(72,.972,.008)],
      wrap:false,dyn:{ref:'root',ins:'hip',md:true,m:.3,ball:.065,stableSide:true},nu:16,nv:20,t0:.035,t1:.20,ax:[.095,0]})],
- tfl:[tu([S(64,.995,.004),[.155,.93,.05],[.196,.85,.03],[.214,.72,.014],[.206,.6,.018],[.172,.5,.014],[.129,.458,.020]],.026,.012,{...LEG,t0:.01,t1:.7,tau:.5,nv:24,stops:[[0,'root'],[.1,'root'],[.25,'hip'],[.93,'hip'],[1,'knee']]})],
+ tfl:tensorFasciaeLatae(crv),
  // Four distinct quadriceps heads converge above/on the patella. The vasti
  // originate on the femur; only rectus has a pelvic origin. Do not pull their
  // patellar attachments onto the tibia when the knee flexes.

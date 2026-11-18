@@ -4,10 +4,11 @@ import { Raycaster, Vector3 } from 'three'
 import { createAnatomyModel, REST_POSE, actionPose } from '../src/lib/anatomy-model.js'
 import { ACTIONS, MUSCLE_BY_ID } from '../src/data/anatomy.js'
 import { createAtlasStore } from '../src/lib/atlas-store.js'
-import { FEMUR_LANDMARKS } from '../src/lib/pelvis.js'
+import { FEMUR_LANDMARKS, pelvisField } from '../src/lib/pelvis.js'
+import { tibiaField } from '../src/lib/knee.js'
 
 const model = createAnatomyModel()
-const hips = model.parts.filter(p => ['glute_max', 'glute_med', 'iliopsoas'].includes(p.m?.id))
+const hips = model.parts.filter(p => ['glute_max', 'glute_med', 'iliopsoas', 'tfl'].includes(p.m?.id))
 const pose = (p, side) => { model.applyPose(p, side); model.skinAll(); model.body.updateMatrixWorld(true) }
 const ringCentre = (p, last = false) => {
   const centre = new Vector3()
@@ -45,6 +46,53 @@ test('iliopsoas selection opens the deep cutaway, which restores on return to su
   store.selectMuscle('glute_max')
   model.setDepthMode(store.getSnapshot().deep)
   assert.equal(wall.visible, true)
+})
+
+test('TFL joins a thin continuous fascial sheet from the proximal thigh to Gerdy’s tubercle', () => {
+  const parts=hips.filter(p=>p.m.id==='tfl')
+  const point=(p,i,j)=>new Vector3().fromArray(p.pos,3*(i*(Math.ceil(p.d.nv*1.5)+1)+j))
+  pose(REST_POSE)
+  const anchors=new Map()
+  for(const p of parts){
+    const belly=p.d.name==='tensor-fasciae-latae',last=Math.ceil(p.d.nv*1.5)
+    assert.equal(p.mesh.userData.mid,'tfl')
+    const i=Math.ceil(p.d.nu*1.5)/2,j=Math.floor(last/2),a=point(p,i,j)
+    const back=new Vector3().fromArray(p.pos,3*(p.n/2+i*(last+1)+j))
+    if(belly){
+      assert.ok(a.distanceTo(back)>.012 && p.tend[i*(last+1)+j]<.05)
+    }else{
+      assert.ok(a.distanceTo(back)<.002 && p.tend.every(t=>t===1))
+      const side=p.s>0?'L':'R', vastus=model.body.getObjectByName('vastus-lateralis'+side)
+      const ray=new Raycaster(new Vector3(.35*p.s,.79,.038),new Vector3(-p.s,0,0))
+      const hits=ray.intersectObjects([p.mesh,vastus])
+      assert.equal(hits[0]?.object,p.mesh,'IT band is superficial to vastus lateralis')
+      assert.ok(hits.some(hit=>hit.object===vastus))
+    }
+    anchors.set(p,[])
+    for(let u=0;u<=Math.ceil(p.d.nu*1.5);u++){
+      const end=point(p,u,belly?0:last)
+      const field=belly?pelvisField:tibiaField
+      assert.ok(Math.abs(field(p.s*end.x,end.y,end.z))<.001, p.d.name+' footprint')
+      anchors.get(p).push(end)
+    }
+  }
+  for(const id of ['hip_flex','hip_ext','hip_abd','hip_add','kn_flex','kn_ext','squat']){
+    const action=ACTIONS.find(a=>a.id===id)
+    for(let step=0;step<=10;step++){
+      pose(actionPose(action,step/10),action.side)
+      for(const s of [1,-1]){
+        const [belly,band]=parts.filter(p=>p.s===s)
+        for(let u=0;u<=Math.ceil(belly.d.nu*1.5);u++){
+          const end=point(belly,u,Math.ceil(belly.d.nv*1.5))
+          assert.ok(end.distanceTo(point(band,u,0))<1e-6, id+' myofascial junction')
+          for(const [part,frame,j] of [[belly,'root',0],[band,'knee'+(s===1?'L':'R'),Math.ceil(band.d.nv*1.5)]]){
+            const target=anchors.get(part)[u].clone().sub(model.piv[frame]).applyMatrix4(model.seg[frame].matrixWorld)
+            assert.ok(point(part,u,j).distanceTo(target)<1e-6, id+' attachment')
+          }
+        }
+      }
+    }
+  }
 })
 
 test('hip and lumbar motion preserves smooth surfaces and the common iliopsoas tendon attachments', () => {

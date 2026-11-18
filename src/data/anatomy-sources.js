@@ -4,6 +4,8 @@ export const ANATOMY_SOURCES = {
   pelvis: { label:'OpenStax A&P 2e §8.3 · 骨盆带与骨盆', kind:'开放教材', url:'https://openstax.org/books/anatomy-and-physiology-2e/pages/8-3-the-pelvic-girdle-and-pelvis' },
   upper: { label:'Loyola University · 上肢肌肉解剖表', kind:'医学院教学资料', url:'https://www.stritch.luc.edu/lumen/meded/grossanatomy/homepage/muscletables/upperextremitymuscletable.pdf' },
   lower: { label:'Loyola University · 下肢肌肉解剖表', kind:'医学院教学资料', url:'https://www.stritch.luc.edu/lumen/meded/grossanatomy/homepage/muscletables/lowerextremitymuscletable.pdf' },
+  tensorFasciaeLatae: { label:'阔筋膜张肌的解剖定位与影像表现', kind:'影像学研究', url:'https://pmc.ncbi.nlm.nih.gov/articles/PMC9062272/' },
+  distalIliotibialBand: { label:'Fairclough 等 · 膝屈伸时髂胫束的功能解剖', kind:'标本与影像研究', url:'https://pubmed.ncbi.nlm.nih.gov/16533314/' },
   abdomen: { label:'Loyola University · 腹部肌肉解剖表', kind:'医学院教学资料', url:'https://www.stritch.luc.edu/lumen/meded/grossanatomy/homepage/muscletables/abdomenmuscletable.pdf' },
   neck: { label:'Loyola University · 胸锁乳突肌', kind:'医学院教学资料', url:'https://www.meddean.luc.edu/lumen/meded/grossanatomy/dissector/mml/scm.htm' },
   neckMotion: { label:'StatPearls · 头颈运动', kind:'解剖学参考', url:'https://www.ncbi.nlm.nih.gov/books/NBK557555/' },
