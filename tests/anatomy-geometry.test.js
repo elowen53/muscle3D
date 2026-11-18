@@ -4,6 +4,7 @@ import { Vector3 } from 'three'
 import { ACTIONS } from '../src/data/anatomy.js'
 import { actionPose, createAnatomyModel, POSE_KEYS } from '../src/lib/anatomy-model.js'
 import { PELVIS } from '../src/lib/pelvis.js'
+import { armBoneField } from '../src/lib/arm-bones.js'
 
 /*
  * Regression guard for "a joint ball pokes out through the muscles while an action plays".
@@ -27,6 +28,7 @@ const model = createAnatomyModel()
 // What the default view draws: superficial muscles (deep ones are hidden) and the torso underlayer.
 const visibleParts = model.parts.filter((part) => !part.d.bone && !(part.m && part.m.deep))
 const centre = new Vector3()
+const cuffFootprints = new Set(['supra','infra','subscap'])
 
 function setPose(pose, side) {
   model.applyPose(pose, side)
@@ -37,7 +39,7 @@ function setPose(pose, side) {
 function nearbyTriangles(reach) {
   const out = []
   for (const part of visibleParts) {
-    const p = part.pos, index = part.geo.index.array, muscle = part.m ? 1 : 0
+    const p = part.pos, index = part.geo.index.array, muscle = cuffFootprints.has(part.m?.id) ? 2 : part.m ? 1 : 0
     for (let i = 0; i < index.length; i += 3) {
       const a = index[i] * 3, b = index[i + 1] * 3, c = index[i + 2] * 3
       const ax = p[a] - centre.x, ay = p[a + 1] - centre.y, az = p[a + 2] - centre.z
@@ -51,6 +53,7 @@ function nearbyTriangles(reach) {
 
 function piercedDirections(segment, radius) {
   model.seg[segment].getWorldPosition(centre)
+  const toBone=model.seg[segment].matrixWorld.clone().invert(), hit=new Vector3()
   const triangles = nearbyTriangles(0.3), pierced = []
   for (const [dx, dy, dz] of DIRECTIONS) {
     let below = false, above = false
@@ -68,7 +71,15 @@ function piercedDirections(segment, radius) {
       if (v < 0 || u + v > 1) continue
       const distance = (e2x * qx + e2y * qy + e2z * qz) * inv
       if (distance > radius) above = true
-      else if (distance > 0 && triangles[i + 9]) below = true
+      else if (distance > 0 && triangles[i + 9]) {
+        // The cuff attaches inside the 33 mm soft-tissue envelope, directly
+        // on the tubercles. Check its ray hit against the actual bone there.
+        if(triangles[i+9]===2 && segment.startsWith('uarm')){
+          hit.set(dx,dy,dz).multiplyScalar(distance).add(centre).applyMatrix4(toBone).add(model.piv[segment])
+          if(armBoneField('humerus',segment.endsWith('L')?hit.x:-hit.x,hit.y,hit.z)>=-.0002)continue
+        }
+        below = true
+      }
     }
     if (below && !above) pierced.push([dx, dy, dz].map((x) => x.toFixed(2)).join(','))
   }

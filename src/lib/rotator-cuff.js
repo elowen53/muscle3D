@@ -1,0 +1,96 @@
+import { CatmullRomCurve3, Vector3 } from 'three'
+import { armBoneField } from './arm-bones.js'
+import { fossaPoint } from './scapula.js'
+
+// Each fibre has a medial origin, a lateral limit of bony attachment (both
+// in blade u,v), then a guide on its way around the glenohumeral joint.
+// Rows run in opposite directions on opposing faces for outward mesh normals.
+const regions={
+  supra:{
+    fibres:[
+      [[-.107,.016],[-.036,.023],[.183,1.453,-.013]],
+      [[-.110,.024],[-.034,.028],[.183,1.455,-.007]],
+      [[-.110,.032],[-.035,.029],[.183,1.456,-.001]],
+    ], exit:[[.002,.030],[.002,.036]], crown:[.214,1.460,-.014], thickness:.007, glide:.78,
+  },
+  infra:{
+    fibres:[
+      [[-.083,-.109],[-.057,-.083],[.170,1.395,-.050]],
+      [[-.106,-.064],[-.043,-.047],[.175,1.410,-.053]],
+      [[-.112,-.008],[-.030,-.002],[.178,1.431,-.053]],
+    ], exit:[[-.012,-.053],[-.010,-.010]], crown:[.211,1.423,-.033], thickness:.012, glide:.69,
+  },
+  subscap:{
+    fibres:[
+      [[-.111,.028],[-.032,.022],[.168,1.440,.014]],
+      [[-.110,-.039],[-.026,-.028],[.166,1.422,.012]],
+      [[-.084,-.106],[-.055,-.078],[.163,1.397,.009]],
+    ], exit:[[-.010,.016],[-.014,-.055]], crown:[.194,1.421,.029], thickness:.010, glide:.64,
+  },
+}
+const lerp=(a,b,t)=>a+(b-a)*t
+function fibreAt(rows,u) {
+  return rows[0].map((point,j)=>point.map((x,k)=>{
+    const middle=rows[1][j][k], end=rows[2][j][k]
+    return lerp(lerp(x,middle,u),lerp(middle,end,u),u)
+  }))
+}
+
+// Intersect each insertion ray with the same solid used for the humerus mesh.
+// The two parameters cover a patch of the tubercle, including its distal edge.
+function insertion(id,u,v) {
+  let start,direction
+  if(id==='subscap'){
+    start=[.208+.008*(1-.65*u)*v,1.424-.014*u,.014]; direction=[0,0,1]
+  }else if(id==='supra'){
+    start=[.218+(.004+.004*u)*v,1.423,-.007+.010*u]; direction=[0,1,0]
+  }else{
+    const angle=(-65+35*v)*Math.PI/180
+    start=[.221,1.417+.014*u,-.003]; direction=[Math.cos(angle),0,Math.sin(angle)]
+  }
+  let lo=0,hi=.035
+  for(let i=0;i<19;i++){
+    const t=(lo+hi)/2
+    if(armBoneField('humerus',...start.map((x,k)=>x+t*direction[k]))<0)lo=t
+    else hi=t
+  }
+  return start.map((x,k)=>x+hi*direction[k])
+}
+
+export function cuffSheet(id) {
+  const {fibres,exit,crown,thickness,glide}=regions[id], costal=id==='subscap'
+  const columns=new Map()
+  function column(u){
+    if(!columns.has(u)){
+      const [medial,lateral,guide]=fibreAt(fibres,u)
+      const onBlade=t=>fossaPoint(lerp(medial[0],lateral[0],t),lerp(medial[1],lateral[1],t),costal)
+      const lip=exit[0].map((x,k)=>lerp(x,exit[1][k],u))
+      const leavingBlade=t=>fossaPoint(lerp(lateral[0],lip[0],t),lerp(lateral[1],lip[1],t),costal,(costal?.008:.005)*t*t)
+      const nearInsertion=insertion(id,u,0)
+      // Retain transverse fibre order around the head into the tendon.
+      const overHead=crown.map((x,k)=>x+.65*(nearInsertion[k]-middleInsertion[k]))
+      const route=new CatmullRomCurve3([leavingBlade(.85),leavingBlade(1),guide,overHead,nearInsertion].map(p=>new Vector3(...p)))
+      columns.set(u,{onBlade,leavingBlade,route})
+    }
+    return columns.get(u)
+  }
+  const middleInsertion=insertion(id,.5,0)
+  const path=(u,v)=>{
+    const {onBlade,leavingBlade,route}=column(u)
+    if(v<=.45)return onBlade(v/.45)
+    if(v<.60)return leavingBlade((v-.45)/.15)
+    if(v>=.90)return insertion(id,u,(v-.90)/.10)
+    return route.getPoint(.25+.75*(v-.60)/.30).toArray()
+  }
+  return {
+    t:'s', O:[0,.5,1].map(u=>path(u,0)), I:[0,.5,1].map(u=>path(u,1)),
+    path,wrappedPath:true,oriented:true,T:thickness,nu:12,nv:27,t0:.025,t1:.25,
+    // Build outward from a bone-facing sheet. Only the free span blends the
+    // two bone frames; the origin bed and tubercle footprint follow rigidly.
+    mod:(_u,v)=>{
+      const t=Math.max(0,Math.min(1,(v-.55)/.27))
+      return {h:1-.85*t*t*(3-2*t),t:0,posteriorH:0}
+    },
+    stops:[[0,'girdle'],[glide,'girdle'],[.90,'uarm'],[1,'uarm']],
+  }
+}

@@ -13,6 +13,8 @@ export const ANATOMY_SOURCES = {
   upperText: { label:'OpenStax A&P 2e §11.5 · 肩带与上肢肌肉', kind:'开放教材', url:'https://openstax.org/books/anatomy-and-physiology-2e/pages/11-5-muscles-of-the-pectoral-girdle-and-upper-limbs' },
   lowerText: { label:'OpenStax A&P 2e §11.6 · 骨盆带与下肢肌肉', kind:'开放教材', url:'https://openstax.org/books/anatomy-and-physiology-2e/pages/11-6-appendicular-muscles-of-the-pelvic-girdle-and-lower-limbs' },
   supraspinatus: { label:'Reed 等，2013 · 冈上肌是否独立启动外展？', kind:'肌电研究', url:'https://pubmed.ncbi.nlm.nih.gov/23265661/' },
+  greaterTubercle: { label:'Mochizuki 等，2008 · 冈上肌与冈下肌肱骨止点', kind:'标本解剖研究', url:'https://pubmed.ncbi.nlm.nih.gov/18451386/' },
+  lesserTubercle: { label:'肩胛下肌在小结节上的附着范围，2006', kind:'标本解剖研究', url:'https://pubmed.ncbi.nlm.nih.gov/16952721/' },
   shoulderMotion: { label:'Ludewig 等，2009 · 多平面上举的肩复合体运动', kind:'体内运动学研究', url:'https://pmc.ncbi.nlm.nih.gov/articles/PMC2657311/' },
   shoulderRhythm: { label:'Braman 等，2009 · 上举与回落的肩肱节律', kind:'体内运动学研究', url:'https://pubmed.ncbi.nlm.nih.gov/19395283/' },
   shoulderExtension: { label:'肩后伸过程中的肩胛运动，2024', kind:'坐位运动学研究', url:'https://pubmed.ncbi.nlm.nih.gov/38479149/' },

@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Vector3, Quaternion, Euler } from 'three'
+import { Vector3, Quaternion, Euler, Raycaster } from 'three'
 import { buildScapula, scapulaField, SCAPULAR_LANDMARKS, glenoidPoint } from '../src/lib/scapula.js'
-import { SHOULDER, shoulderKinematics } from '../src/lib/shoulder-kinematics.js'
+import { SHOULDER, SCAPULA_REST, shoulderKinematics } from '../src/lib/shoulder-kinematics.js'
+import { armBoneField } from '../src/lib/arm-bones.js'
 import { CLAVICLE_SC, CLAVICLE_AC, ACROMION_CONTACT } from '../src/lib/clavicle.js'
 import { ribLandmarks } from '../src/lib/axial-skeleton.js'
 import { createAnatomyModel, REST_POSE, actionPose } from '../src/lib/anatomy-model.js'
@@ -40,6 +41,84 @@ test('rest landmarks lie at ribs 2–7 and the medial border stays lateral to th
   assert.ok(Math.abs(L.inferior[1]-ribLandmarks(7)[2][1])<.025,'inferior angle at rib 7')
   assert.ok(L.superior[1]-L.inferior[1]>.14&&L.superior[1]-L.inferior[1]<.18,'adult blade height')
   assert.ok(L.coracoid[2]>L.glenoid[2]&&L.acromion[1]>SHOULDER.head[1]+SHOULDER.headRadius)
+})
+
+test('three shallow fossae are present on the rendered costal and dorsal faces',()=>{
+  pose({...REST_POSE,shAbd:0})
+  const origin=new Vector3(...SHOULDER.bladeOrigin), normal=new Vector3(0,0,1).applyQuaternion(SCAPULA_REST)
+  function depth(u,v,side){
+    const start=new Vector3(u,v,side*.09).applyQuaternion(SCAPULA_REST).add(origin)
+    const [hit]=new Raycaster(start,normal.clone().multiplyScalar(-side)).intersectObject(scapulae[0].mesh)
+    assert.ok(hit,'ray hits the osseous mesh')
+    return hit.point.sub(origin).dot(normal)
+  }
+  // Compare each floor to a chord between its own lips. This removes blade tilt.
+  function hollow(a,b,t,side){
+    const middle=a.map((x,k)=>x+(b[k]-x)*t)
+    return side*((1-t)*depth(...a,side)+t*depth(...b,side)-depth(...middle,side))
+  }
+  assert.ok(hollow([-.112,-.034],[-.025,-.034],.55,1)>.006,'costal dish')
+  assert.ok(hollow([-.085,.014],[-.085,.035],.5,-1)>.003,'above the spine')
+  assert.ok(hollow([-.085,.005],[-.085,-.110],.60,-1)>.002,'below the spine')
+})
+
+test('broad cuff origin beds and tubercle insertions stay on their respective bones',()=>{
+  const cuff=model.parts.filter(p=>['supra','infra','subscap'].includes(p.m?.id))
+  assert.equal(cuff.length,6)
+  const point=new Vector3(),local=new Vector3(),basis=SCAPULA_REST.clone().invert()
+  const bladeOrigin=new Vector3(...SHOULDER.bladeOrigin)
+  const anterior=new Vector3(0,0,1).applyQuaternion(SCAPULA_REST)
+  const areas={}
+  for(const action of ACTIONS.filter(a=>a.g==='肩关节'||a.id==='ohp'))for(const t of [0,.25,.5,.75,1]){
+    pose(actionPose(action,t))
+    for(const part of cuff){
+      const side=part.s>0?'L':'R',id=part.m.id,stride=Math.ceil(part.d.nv*1.5)+1
+      const n=part.n/2,uv=part.geo.attributes.uv,blade='girdle'+side,arm='uarm'+side
+      const inverseBlade=model.seg[blade].matrixWorld.clone().invert(),inverseArm=model.seg[arm].matrixWorld.clone().invert()
+      let area=0
+      for(let j=n;j<part.n;j++){
+        const v=uv.getY(j)
+        if(v>.45 && v<.9)continue
+        point.fromArray(part.pos,3*j)
+        if(v<=.45){
+          point.applyMatrix4(inverseBlade).add(model.piv[blade]);point.x*=part.s
+          assert.ok(Math.abs(scapulaField(point.x,point.y,point.z))<.00015,`${id}: origin lifted from blade`)
+          const outside=local.copy(point).addScaledVector(anterior,id==='subscap'?.0008:-.0008)
+          assert.ok(scapulaField(outside.x,outside.y,outside.z)>0,`${id}: wrong side of blade`)
+          local.copy(point).sub(bladeOrigin).applyQuaternion(basis)
+          const spine=.008+(local.x+.116)*.09
+          if(id==='supra')assert.ok(local.y>spine+.004)
+          if(id==='infra')assert.ok(local.y<spine-.004)
+          if(j+stride<part.n&&uv.getY(j+1)<=.45){
+            const a=new Vector3().fromArray(part.pos,3*j)
+            const b=new Vector3().fromArray(part.pos,3*(j+1)).sub(a)
+            area+=new Vector3().fromArray(part.pos,3*(j+stride)).sub(a).cross(b).length()
+          }
+        }else{
+          point.applyMatrix4(inverseArm).add(model.piv[arm]);point.x*=part.s
+          assert.ok(Math.abs(armBoneField('humerus',point.x,point.y,point.z))<.00015,`${id}: tendon off tubercle`)
+          if(id==='subscap')assert.ok(point.z>.015 && point.x<.220)
+          if(id==='supra')assert.ok(point.x>.217 && point.y>1.434)
+          if(id==='infra')assert.ok(point.x>.224 && point.z<-.007)
+        }
+      }
+      assert.ok(area>.0006,`${id}: origin must cover a surface`)
+      areas[id]=area
+      const indices=part.geo.index.array
+      for(let k=0;k<indices.length;k+=3){
+        const [a,b,c]=[indices[k],indices[k+1],indices[k+2]]
+        const v=(uv.getY(a)+uv.getY(b)+uv.getY(c))/3
+        if(v<=.45||v>=.9)continue
+        point.fromArray(part.pos,3*a).add(local.fromArray(part.pos,3*b)).add(local.fromArray(part.pos,3*c)).divideScalar(3)
+        local.copy(point).applyMatrix4(inverseBlade).add(model.piv[blade])
+        // Allow one quarter of the 1.6 mm bone grid for a planar mesh face.
+        assert.ok(scapulaField(part.s*local.x,local.y,local.z)>-.0004,`${id}: free span enters scapula`)
+        point.applyMatrix4(inverseArm).add(model.piv[arm])
+        assert.ok(armBoneField('humerus',part.s*point.x,point.y,point.z)>-.0004,`${id}: free span enters humerus`)
+      }
+    }
+  }
+  assert.ok(areas.infra>2*areas.supra && areas.subscap>2*areas.supra)
 })
 
 test('the whole motion arc is smooth and plane dependent, without a frozen setting phase or fixed 2:1 ratio',()=>{

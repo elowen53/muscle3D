@@ -9,7 +9,7 @@ const origin=new Vector3(...SHOULDER.bladeOrigin)
 export const scapularPoint=(u,v,w=0)=>new Vector3(u,v,w+bladeDepth(u,v)).applyQuaternion(SCAPULA_REST).add(origin).toArray()
 const basis=[new Vector3(1,0,0),new Vector3(0,1,0),new Vector3(0,0,1)].map(v=>v.applyQuaternion(SCAPULA_REST).toArray())
 const outline=[[-.115,.036],[-.120,.010],[-.113,-.055],[-.083,-.125],[-.030,-.059],[.008,-.010],[-.006,.025],[-.068,.037]]
-// A gently hollowed costal surface, thicker along the medial/lateral margins.
+// Reference curvature used to register the blade, spine and neck.
 export function bladeDepth(u,v) {
   const across=Math.max(0,Math.min(1,(u+.125)/.14))
   const hollow=.021*Math.sin(Math.PI*across)*Math.max(0,1-((v+.025)/.16)**2)
@@ -36,6 +36,35 @@ function polygonDistance(x,y) {
   }
   return inside?-d:d
 }
+const spineHeight=u=>.008+(u+.116)*.09
+function bladeFloor(u,v) {
+  // The costal dish follows the long axis of the triangular blade. The broad
+  // posterior fossae share its thin floor, with buttresses at the spine and rim.
+  const du=(u+.065-.22*(v+.030))/.061, dv=(v+.030)/.095
+  const bowl=Math.max(0,1-du*du-dv*dv)
+  return bladeDepth(u,v)-.003*bowl*bowl
+}
+const halfThickness=edge=>.0016+.0013*Math.exp(-Math.abs(edge)/.005)
+function dorsalRelief(u,v,edge){
+  const height=v-spineHeight(u)
+  const apron=Math.max(0,1-(height/(height>0?.014:.040))**2)
+  const rim=Math.max(0,1-(edge/.020)**2)
+  return .008*apron*apron+.006*rim*rim
+}
+// Parameterize a point on the actual osseous face in the atlas rest frame.
+export function fossaPoint(u,v,costal,clearance=0) {
+  const edge=polygonDistance(u,v),half=halfThickness(edge)
+  const w=bladeFloor(u,v)+(costal?half:-half-dorsalRelief(u,v,edge))
+  const normal=basis[2],sign=costal?1:-1
+  const p=new Vector3(u,v,w).applyQuaternion(SCAPULA_REST).add(origin)
+  // Include the smooth junctions with the spine and neck in a footprint.
+  for(let i=0;i<12;i++){
+    const depth=-scapulaField(p.x,p.y,p.z)
+    if(depth<.000001)break
+    p.x+=sign*normal[0]*depth;p.y+=sign*normal[1]*depth;p.z+=sign*normal[2]*depth
+  }
+  return p.toArray().map((x,k)=>x+sign*normal[k]*clearance)
+}
 function capsule(x,y,z,a,b,r) {
   const dx=b[0]-a[0],dy=b[1]-a[1],dz=b[2]-a[2],px=x-a[0],py=y-a[1],pz=z-a[2]
   const t=clamp((px*dx+py*dy+pz*dz)/(dx*dx+dy*dy+dz*dz))
@@ -44,7 +73,7 @@ function capsule(x,y,z,a,b,r) {
 const spine=[scapularPoint(-.116,.008,-.003),scapularPoint(-.075,.011,-.014),scapularPoint(-.028,.015,-.025),[.180,1.466,-.036]]
 const acromion=[[.180,1.466,-.036],[.205,1.468,-.022],[.211,1.472,.003],ACROMION_CONTACT]
 const scaledAcromion=acromion.map(([x,y,z])=>[x,y*2,z])
-const coracoid=[[.160,1.449,-.023],[.164,1.469,-.007],[.166,1.470,.015],SCAPULAR_LANDMARKS.coracoid]
+const coracoid=[scapularPoint(-.012,.002),[.160,1.449,-.023],[.164,1.469,-.007],[.166,1.470,.015],SCAPULAR_LANDMARKS.coracoid]
 const neck=[scapularPoint(-.015,-.005,0),[.171,1.430,-.012]]
 // Glenoid height 38 mm, width 26 mm; a shallow pear-shaped socket facing
 // laterally and slightly anteriorly. Bone ends outside the 46 mm humeral head.
@@ -58,11 +87,11 @@ export function scapulaField(x,y,z) {
   const u=basis[0][0]*px+basis[0][1]*py+basis[0][2]*pz
   const v=basis[1][0]*px+basis[1][1]*py+basis[1][2]*pz
   const w=basis[2][0]*px+basis[2][1]*py+basis[2][2]*pz
-  const edge=polygonDistance(u,v),thickness=.0016+.0013*Math.exp(-Math.abs(edge)/.005)
-  let d=Math.max(edge,Math.abs(w-bladeDepth(u,v))-thickness)
+  const edge=polygonDistance(u,v),floor=bladeFloor(u,v),half=halfThickness(edge)
+  let d=Math.max(edge,w-floor-half,floor-half-dorsalRelief(u,v,edge)-w)
   // Spine rises from the posterior blade into a broad crest (continuous solid).
-  const spineV=.008+(u+.116)*.09,crest=.004+.024*clamp((u+.116)/.11)
-  const fin=Math.max(-.116-u,u-.012,Math.abs(v-spineV)-.0045, -w+bladeDepth(u,v)-crest,w-bladeDepth(u,v)-.001)
+  const spineV=spineHeight(u),crest=.004+.024*clamp((u+.116)/.11)
+  const fin=Math.max(-.116-u,u-.012,Math.abs(v-spineV)-.0045, -w+bladeDepth(u,v)-crest,w-floor)
   d=union(d,fin)
   for(let i=1;i<spine.length;i++)d=union(d,capsule(x,y,z,spine[i-1],spine[i],.004))
   // Flatten the acromion in Y, keeping a broad roof above the cuff.
@@ -74,8 +103,8 @@ export function scapulaField(x,y,z) {
   const dx=x-.2,dy=y-1.43,h=.9396926*dx+.3420201*z,t=-.3420201*dx+.9396926*z
   const width=.013*(1-.12*Math.max(-1,Math.min(1,dy/.019)))
   const rim=(Math.hypot(t/width,dy/.019)-1)*.013
-  const floor=-.0255+(t*t+dy*dy)/.080
-  d=union(d,Math.max(rim,Math.abs(h-floor+.0018)-.002),.001)
+  const glenoidFloor=-.0255+(t*t+dy*dy)/.080
+  d=union(d,Math.max(rim,Math.abs(h-glenoidFloor+.0018)-.002),.001)
   return Math.max(d,.024-Math.hypot(dx,dy,z))
 }
 function toPart(geometry) {
