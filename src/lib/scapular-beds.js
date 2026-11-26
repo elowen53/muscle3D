@@ -1,4 +1,5 @@
 import { Vector3 } from 'three'
+import { armBoneField } from './arm-bones.js'
 import { SCAPULA_REST, SHOULDER } from './scapula-frame.js'
 import { buildScapula, scapulaField } from './scapula.js'
 import { tprof } from './anatomy-surfaces.js'
@@ -9,7 +10,9 @@ import { tprof } from './anatomy-surfaces.js'
 const step = .0025, u0 = -.13, v0 = -.14, nx = 85, ny = 83
 const sdfStep = .004, sdfX0 = .015, sdfY0 = 1.275, sdfZ0 = -.180
 const sdfNx = 56, sdfNy = 61, sdfNz = 61
-let cached
+const humStep = .0035, humX0 = .150, humY0 = 1.280, humZ0 = -.060
+const humNx = 34, humNy = 62, humNz = 35
+let cached, cachedHumerus
 
 export function accumulateBed(local, idx, grid) {
   const { step: h, u0: ox, v0: oy, nx: w, ny: ht, dorsal, costal } = grid
@@ -89,6 +92,25 @@ function buildScapulaSdfTable() {
     }
   }
   return { x0: sdfX0, y0: sdfY0, z0: sdfZ0, step: sdfStep, nx: sdfNx, ny: sdfNy, nz: sdfNz, data }
+}
+
+// Precompute a 3 mm trilinear SDF table covering the humeral head, tubercles,
+// bicipital groove and proximal shaft for fast cuff and teres major clearance.
+export function humerusSdfTable() {
+  if (cachedHumerus) return cachedHumerus
+  const data = new Float32Array(humNx * humNy * humNz)
+  let ptr = 0
+  for (let iz = 0; iz < humNz; iz++) {
+    const z = humZ0 + iz * humStep
+    for (let iy = 0; iy < humNy; iy++) {
+      const y = humY0 + iy * humStep
+      for (let ix = 0; ix < humNx; ix++) {
+        data[ptr++] = armBoneField('humerus', humX0 + ix * humStep, y, z)
+      }
+    }
+  }
+  cachedHumerus = { x0: humX0, y0: humY0, z0: humZ0, step: humStep, nx: humNx, ny: humNy, nz: humNz, data }
+  return cachedHumerus
 }
 
 export function createSoftBed(wall) {

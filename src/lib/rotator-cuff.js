@@ -5,7 +5,7 @@ import { fossaPoint } from './scapula.js'
 // Each fibre has a medial origin, a lateral limit of bony attachment (both
 // in blade u,v), then a guide on its way around the glenohumeral joint.
 // Rows run in opposite directions on opposing faces for outward mesh normals.
-const regions={
+export const cuffRegions={
   supra:{
     fibres:[
       [[-.107,.016],[-.036,.023],[.183,1.453,-.013]],
@@ -70,7 +70,7 @@ export function guideSupraspinatus(part, scapulaRotation, { elevation, plane }, 
   }
 }
 
-function fibreAt(rows,u) {
+export function cuffFibreAt(rows,u) {
   return rows[0].map((point,j)=>point.map((x,k)=>{
     const middle=rows[1][j][k], end=rows[2][j][k]
     return lerp(lerp(x,middle,u),lerp(middle,end,u),u)
@@ -79,7 +79,7 @@ function fibreAt(rows,u) {
 
 // Intersect each insertion ray with the same solid used for the humerus mesh.
 // The two parameters cover a patch of the tubercle, including its distal edge.
-function insertion(id,u,v) {
+export function cuffInsertion(id,u,v) {
   let start,direction
   if(id==='subscap'){
     start=[.208+.008*(1-.65*u)*v,1.424-.014*u,.014]; direction=[0,0,1]
@@ -99,15 +99,15 @@ function insertion(id,u,v) {
 }
 
 export function cuffSheet(id) {
-  const {fibres,exit,crown,thickness,glide}=regions[id], costal=id==='subscap'
+  const {fibres,exit,crown,thickness,glide}=cuffRegions[id], costal=id==='subscap'
   const columns=new Map()
   function column(u){
     if(!columns.has(u)){
-      const [medial,lateral,guide]=fibreAt(fibres,u)
+      const [medial,lateral,guide]=cuffFibreAt(fibres,u)
       const onBlade=t=>fossaPoint(lerp(medial[0],lateral[0],t),lerp(medial[1],lateral[1],t),costal)
       const lip=exit[0].map((x,k)=>lerp(x,exit[1][k],u))
       const leavingBlade=t=>fossaPoint(lerp(lateral[0],lip[0],t),lerp(lateral[1],lip[1],t),costal,(costal?.008:.005)*t*t)
-      const nearInsertion=insertion(id,u,0)
+      const nearInsertion=cuffInsertion(id,u,0)
       // Retain transverse fibre order around the head into the tendon.
       const overHead=crown.map((x,k)=>x+.65*(nearInsertion[k]-middleInsertion[k]))
       const route=new CatmullRomCurve3([leavingBlade(.85),leavingBlade(1),guide,overHead,nearInsertion].map(p=>new Vector3(...p)))
@@ -115,12 +115,12 @@ export function cuffSheet(id) {
     }
     return columns.get(u)
   }
-  const middleInsertion=insertion(id,.5,0)
+  const middleInsertion=cuffInsertion(id,.5,0)
   const path=(u,v)=>{
     const {onBlade,leavingBlade,route}=column(u)
     if(v<=originEnd)return onBlade(v/originEnd)
     if(v<.60)return leavingBlade((v-originEnd)/.15)
-    if(v>=insertionStart)return insertion(id,u,(v-insertionStart)/.10)
+    if(v>=insertionStart)return cuffInsertion(id,u,(v-insertionStart)/.10)
     return route.getPoint(.25+.75*(v-.60)/.30).toArray()
   }
   return {
