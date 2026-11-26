@@ -157,6 +157,7 @@ export function buildSheet(d,buffer){
     else R.idx.push(a,c,b,a,e,c,N+a,N+b,N+c,N+a,N+c,N+e);}
   R.e0=crv(d.O,.5);R.e1=crv(d.I,.5);return R;
 }
+const _turnQ=new THREE.Quaternion(),_prevT=new THREE.Vector3(),_currT=new THREE.Vector3(),_prevN=new THREE.Vector3();
 /* 梭形肌：沿路径 P 的管状肌腹，两端收细为肌腱 */
 export function buildTube(d,buffer){
   const nv=d.bone?(d.nv||16):Math.ceil((d.nv||16)*1.5),na=d.bone?10:24,ax=d.ax||[0,0],t0=d.t0??.1,t1=d.t1??.1,tau=d.tau??.24,g=d.g||1,R=buffer||surfaceBuffer((nv+1)*(na+1),true);
@@ -169,8 +170,9 @@ export function buildTube(d,buffer){
     let Rr=d.frameNormal||[c[0]-ax[0],0,c[2]-ax[1]];if(Math.hypot(...Rr)<1e-5)Rr=[0,0,1];Rr=nrm(Rr);
     const k=dot(Rr,T);let Nn=nrm([Rr[0]-k*T[0],Rr[1]-k*T[1],Rr[2]-k*T[2]]);
     if(d.transportFrame&&previousT){
-      const turn=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(...previousT),new THREE.Vector3(...T));
-      Nn=new THREE.Vector3(...previousN).applyQuaternion(turn).toArray();
+      _turnQ.setFromUnitVectors(_prevT.set(previousT[0],previousT[1],previousT[2]),_currT.set(T[0],T[1],T[2]));
+      _prevN.set(previousN[0],previousN[1],previousN[2]).applyQuaternion(_turnQ);
+      Nn=[_prevN.x,_prevN.y,_prevN.z];
     }
     previousT=T;previousN=Nn;const B=crs(T,Nn);
     const vv=clamp((v-t0)/(1-t0-t1)),bell=Math.pow(Math.sin(Math.PI*Math.pow(vv,g)),.8)||0;

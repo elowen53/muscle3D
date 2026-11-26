@@ -44,9 +44,9 @@
 | --- | --- |
 | JavaScript 变量、严格相等和 React Hooks | `eslint.config.js` 启用 ESLint 推荐规则、`eqeqeq` 与 React Hooks 推荐规则。仅占位参数使用下划线前缀。 |
 | 单个 JS/JSX 文件最多 800 行 | ESLint 的 `max-lines` 将超限视为错误，空行和纯注释行也计入。超限时按职责拆分模块。 |
-| 肩、髋等关节的四元数投影 | `anatomy/no-y-axis-quaternion-projection` 检查直接构造四元数或调用 `.set(0, q.y, 0, q.w)` 的写法。肩关节使用 `src/lib/shoulder-kinematics.js` 的 `armSwing`。 |
-| 实心网格的外向绕序 | `anatomy/no-double-sided-model-material` 拦截 `src/lib/` 中新增的 Three.js `DoubleSide` 用法。几何测试验证胸大肌、三角肌等目标的有向体积、封闭性和绕序。 |
-| 动画热路径的显式 Three.js 分配 | `anatomy/no-frame-allocations` 检查 `eslint.config.js` 所列函数和 `src/lib/**/*.hot.js` 中函数体的 `new Vector3`、`new CatmullRomCurve3`、`new BufferGeometry`。新增热路径时使用 `.hot.js` 或登记已有模块中的入口与被调用的热函数。静态检查覆盖直接构造，逐帧分配仍由性能验证补充。 |
-| 隐式场避障、覆盖和动态几何 | 对目标肌群使用现有 `tests/` 几何测试，并按第五节补全对应动作与真实骨面/体壁检查。 |
+| 肩、髋等关节的单轴四元数投影 | `anatomy/no-y-axis-quaternion-projection` 检查直接构造四元数或调用 `.set(...)` 的单轴分量投影（`(q.x, 0, 0, q.w)`、`(0, q.y, 0, q.w)`、`(0, 0, q.z, q.w)`）。肩关节使用 `src/lib/shoulder-kinematics.js` 的 `armSwing`，其他关节使用 `setFromUnitVectors` 加反平行兜底。 |
+| 实心网格的外向绕序与双侧镜像一致性 | `anatomy/no-double-sided-model-material` 拦截 `src/lib/` 中新增的 Three.js `DoubleSide` 用法；`anatomy/no-mirror-negative-scale` 拦截未同步翻转三角面索引绕序的负缩放镜像；`anatomy/no-open-muscle-shell` 拦截新增开放薄壳肌肉（`t: 's'` / `sh` / `buildSheet`）。 |
+| 动画热路径的显式对象与缓冲区分配 | `anatomy/no-frame-allocations` 检查 `eslint.config.js` 所列热函数（含子模块被调用热函数）和 `src/lib/**/*.hot.js` 中的 Three.js 构造器、定长数组/容器构造器（如 `Float32Array`、`Float64Array`、`Map`、`Set`）以及 `.clone()`、`.computeVertexNormals()`、`.dispose()` 调用。新增热路径时使用 `.hot.js` 或在 `hotFunctions` 中登记入口与子函数。 |
+| 隐式场避障、覆盖、动态几何与规则同步 | 新肌群复用 `tests/helpers/solid-muscle-gates.js` 的实心流形与骨面 SDF 门禁并补全第五节覆盖检查；`tests/lint-rules.test.js` 校验自定义 ESLint 规则及 `AGENTS.md` 与 `CLAUDE.md` 的严格一致。 |
 
-`eslint-suppressions.json` 记录旧建模管线的热路径分配和双面材质，以及 `Scene.jsx` 中同步报告 WebGL 初始化失败的状态更新。基线按文件和规则记录次数。修复历史问题后运行 `npx eslint . --prune-suppressions` 缩减基线。行内 ESLint 配置已禁用。
+`eslint-suppressions.json` 记录旧建模管线尚未迁移的开放薄壳、热路径分配、双面材质与负缩放镜像，以及 `Scene.jsx` 中同步报告 WebGL 初始化失败的状态更新。基线按文件和规则精确记录次数；迁移旧肌群或修复历史问题后运行 `npx eslint . --prune-suppressions` 缩减基线。行内 ESLint 配置已禁用。

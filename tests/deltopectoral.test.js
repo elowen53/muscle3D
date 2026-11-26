@@ -5,11 +5,13 @@ import { ACTIONS } from '../src/data/anatomy.js'
 import { actionPose, createAnatomyModel, REST_POSE } from '../src/lib/anatomy-model.js'
 import { armBoneField } from '../src/lib/arm-bones.js'
 import { LOFT_ROWS, LOFT_TURNS } from '../src/lib/shoulder-loft.js'
+import {
+  assertBoneFieldClearance, assertClosedPositiveSolid, assertPositiveSolidVolume, vertexPoint as point,
+} from './helpers/solid-muscle-gates.js'
 
 const model = createAnatomyModel()
 const pose = p => { model.applyPose(p); model.skinAll(); model.body.updateMatrixWorld(true) }
 const part = (id, side) => model.parts.find(p => p.m?.id === id && p.s === side)
-const point = (p, i, out = new Vector3()) => out.fromArray(p.pos, 3 * i)
 const stride = LOFT_TURNS + 1
 const half = LOFT_TURNS / 2
 
@@ -67,29 +69,21 @@ test('anterior deltoid overlies the distal pectoral insertion while all five hea
 test('all three deltoid heads remain closed positive-volume solids that hug the humeral head without tenting', () => {
   const deltoids = model.parts.filter(p => ['delt_ant', 'delt_mid', 'delt_post'].includes(p.m?.id))
   const shoulderActions = ACTIONS.filter(a => a.g === '肩关节' || a.id === 'ohp')
-  const a = new Vector3(), b = new Vector3(), c = new Vector3(), v = new Vector3()
+  const v = new Vector3()
+
+  pose(REST_POSE)
+  for (const p of deltoids) assertClosedPositiveSolid(p, `rest/${p.m.id}/${p.s}`)
 
   for (const action of shoulderActions) {
     for (const t of [0, .5, .55, 1]) {
       pose(actionPose(action, t))
       for (const p of deltoids) {
-        let volume = 0
-        const idx = p.geo.index.array
-        for (let i = 0; i < idx.length; i += 3) {
-          point(p, idx[i], a); point(p, idx[i + 1], b); point(p, idx[i + 2], c)
-          volume += a.dot(b.cross(c)) / 6
-        }
-        assert.ok(volume > 1e-5, `${action.id}/${t}/${p.m.id}/${p.s}: non-positive volume ${volume}`)
-
-        const armName = p.s > 0 ? 'uarmL' : 'uarmR'
-        const invArm = model.seg[armName].matrixWorld.clone().invert()
-        for (let r = 5; r <= 26; r += 3) {
-          for (let col = 0; col < LOFT_TURNS; col += 4) {
-            point(p, r * stride + col, v).applyMatrix4(invArm).add(model.piv[armName])
-            const sdf = armBoneField('humerus', p.s * v.x, v.y, v.z)
-            assert.ok(sdf > -.0012, `${action.id}/${t}/${p.m.id}/${p.s}: belly penetrates humerus (${(sdf * 1000).toFixed(2)} mm)`)
-          }
-        }
+        const label = `${action.id}/${t}/${p.m.id}/${p.s}`
+        assertPositiveSolidVolume(p, label)
+        assertBoneFieldClearance(p, model, {
+          segmentBase: 'uarm', boneName: 'humerus', field: armBoneField,
+          stride, rowStart: 5, rowEnd: 26, turns: LOFT_TURNS, minSdf: -.0012,
+        }, label)
       }
 
       // Guard against mid-elevation hollow tenting: at 55% abduction / OHP, the deep surface

@@ -46,27 +46,33 @@ function ribEnvelopeOffset({ x, y, z }) {
   const angle = Math.atan2(z, x) * 180 / Math.PI
   const column = (Math.max(firstAngle, Math.min(lastAngle, angle)) - firstAngle) / angleStep
   const i = Math.min(Math.floor(column), angleCount - 2), t = column - i
-  let upper, lower
+  let upperRadius = 0, upperHeight = Infinity
+  let lowerRadius = 0, lowerHeight = -Infinity
   for (const profile of ribProfiles) {
     const a = profile[i], b = profile[i + 1]
     if (!Number.isFinite(a.radius) || !Number.isFinite(b.radius)) continue
     const radius = a.radius + t * (b.radius - a.radius)
     const height = a.height + t * (b.height - a.height)
-    if (height >= y && (!upper || height < upper.height)) upper = { radius, height }
-    if (height <= y && (!lower || height > lower.height)) lower = { radius, height }
+    if (height >= y && height < upperHeight) { upperRadius = radius; upperHeight = height }
+    if (height <= y && height > lowerHeight) { lowerRadius = radius; lowerHeight = height }
   }
-  if (!upper && !lower) return Infinity
-  upper ??= lower
-  lower ??= upper
-  const fraction = upper.height === lower.height ? 0 : (y - lower.height) / (upper.height - lower.height)
-  return Math.hypot(x, z) - (lower.radius + fraction * (upper.radius - lower.radius))
+  const hasUpper = Number.isFinite(upperHeight), hasLower = Number.isFinite(lowerHeight)
+  if (!hasUpper && !hasLower) return Infinity
+  if (!hasUpper) { upperRadius = lowerRadius; upperHeight = lowerHeight }
+  if (!hasLower) { lowerRadius = upperRadius; lowerHeight = upperHeight }
+  const fraction = upperHeight === lowerHeight ? 0 : (y - lowerHeight) / (upperHeight - lowerHeight)
+  return Math.hypot(x, z) - (lowerRadius + fraction * (upperRadius - lowerRadius))
 }
 
 // Costal-face samples near the inferior angle and root of the scapular spine.
 const acRest = new Vector3(...CLAVICLE_AC)
 const inferior = new Vector3(...fossaPoint(-.082, -.117, true)).sub(acRest)
 const medial = new Vector3(...fossaPoint(-.114, .008, true)).sub(acRest)
+const _costalProbe = new Vector3()
 
 export function scapulothoracicGaps(rotation, ac) {
-  return [inferior, medial].map(point => ribEnvelopeOffset(point.clone().applyQuaternion(rotation).add(ac)))
+  return [
+    ribEnvelopeOffset(_costalProbe.copy(inferior).applyQuaternion(rotation).add(ac)),
+    ribEnvelopeOffset(_costalProbe.copy(medial).applyQuaternion(rotation).add(ac)),
+  ]
 }

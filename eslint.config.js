@@ -9,9 +9,14 @@ const hotFunctions = {
   'src/lib/anatomy-skinning.js': ['skinAll', 'skinRigid', 'mirrorShape', 'rebuild'],
   'src/lib/anatomy-surfaces.js': ['buildTube'],
   'src/lib/atlas-scene.js': ['frame', 'updCam'],
+  'src/lib/knee.js': ['tibialGlide', 'positionPatella'],
   'src/lib/muscle-surface.js': ['updateDeformedNormals', 'smoothMuscleSeam'],
+  'src/lib/pelvis.js': ['hipRotation'],
+  'src/lib/rotator-cuff.js': ['guideSupraspinatus'],
+  'src/lib/scapulothoracic.js': ['ribEnvelopeOffset', 'scapulothoracicGaps'],
+  'src/lib/shoulder-kinematics.js': ['armSwing'],
   'src/lib/shoulder-loft.js': [
-    'createWrapFrame', 'makeObstacle', 'clearanceLiftFast', 'routeStrandFast',
+    'createWrapFrame', 'makeObstacle', 'clearanceLiftFast', 'torsoClearanceLift', 'routeStrandFast',
     'sampleStrandAt', 'prepareCentripetalKnots', 'evalCentripetal', 'rejectInPlace', 'fillShoulderLoft',
   ],
 }
@@ -50,6 +55,8 @@ export default defineConfig(
     rules: {
       'anatomy/no-y-axis-quaternion-projection': 'error',
       'anatomy/no-double-sided-model-material': 'error',
+      'anatomy/no-open-muscle-shell': 'error',
+      'anatomy/no-mirror-negative-scale': 'error',
     },
   },
   {

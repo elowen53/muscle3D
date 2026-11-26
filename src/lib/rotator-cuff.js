@@ -39,6 +39,8 @@ function guideWeight(v, start, rise, fall, end) {
   return smoothstep((v - start) / (rise - start)) * smoothstep((end - v) / (end - fall))
 }
 
+const _guideOffset = new Vector3()
+
 // Guide both skin layers along the same path in the moving scapular frame.
 // Each window has zero slope where it meets the adjoining span or footprint.
 export function guideSupraspinatus(part, scapulaRotation, { elevation, plane }, humeralTwist) {
@@ -48,7 +50,6 @@ export function guideSupraspinatus(part, scapulaRotation, { elevation, plane }, 
   const coronal = smoothstep((elevation - 145) / 14) * (1 - smoothstep(plane / 9))
     * (1 - smoothstep(Math.abs(axial) / 24))
   const overhead = smoothstep((elevation - 138) / 12) * smoothstep((axial - 45) / 35)
-  const offset = new Vector3()
   for (let i = 0; i < uv.count; i++) {
     const v = uv.getY(i)
     if (v <= originEnd || v >= insertionStart) continue
@@ -58,14 +59,14 @@ export function guideSupraspinatus(part, scapulaRotation, { elevation, plane }, 
     const tubercle = overhead * guideWeight(v, .70, .75, .83, insertionStart)
     // Millimetre-scale clearance at the fossa exit, under the scapular spine,
     // past the glenoid rim, and over the externally rotated greater tubercle.
-    offset.set(
+    _guideOffset.set(
       s * (.70 * exit + .90 * spine + .64 * rim - .27 * tubercle),
       .45 * exit + .25 * spine - .48 * rim + .90 * tubercle,
       -.75 * exit + .70 * spine - .28 * rim - .30 * tubercle,
     ).multiplyScalar(.001).applyQuaternion(scapulaRotation)
-    pos[3 * i] += offset.x
-    pos[3 * i + 1] += offset.y
-    pos[3 * i + 2] += offset.z
+    pos[3 * i] += _guideOffset.x
+    pos[3 * i + 1] += _guideOffset.y
+    pos[3 * i + 2] += _guideOffset.z
   }
 }
 

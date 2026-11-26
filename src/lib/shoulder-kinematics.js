@@ -16,13 +16,14 @@ const span = clavicleAxis.length()
 clavicleAxis.normalize()
 const restArmAxis = new Vector3(0, -1, 0)
 const fallbackSwingAxis = new Vector3(0, 0, 1)
+const _armAxis = new Vector3()
 
 /** Twist-free Donders swing of the humeral shaft axis (0,-1,0) under rotation q,
  * free of the 180-degree (0, q.y, 0, q.w) projection singularity. */
-export function armSwing(q, out = new Quaternion()) {
-  const axis = restArmAxis.clone().applyQuaternion(q)
-  if (axis.y > .999999) return out.setFromAxisAngle(fallbackSwingAxis, Math.PI)
-  return out.setFromUnitVectors(restArmAxis, axis.normalize())
+export function armSwing(q, out) {
+  _armAxis.copy(restArmAxis).applyQuaternion(q)
+  if (_armAxis.y > .999999) return out.setFromAxisAngle(fallbackSwingAxis, Math.PI)
+  return out.setFromUnitVectors(restArmAxis, _armAxis.normalize())
 }
 
 // C1 monotone interpolation. These are an atlas calibration of the published
