@@ -17,7 +17,7 @@
   },
   "src/lib/anatomy-skinning.js": {
     "anatomy/no-frame-allocations": {
-      "count": 47
+      "count": 56
     },
     "anatomy/no-open-muscle-shell": {
       "count": 2

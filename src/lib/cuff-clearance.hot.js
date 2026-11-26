@@ -10,8 +10,8 @@ const smooth = x => { x = Math.max(0,Math.min(1,x)); return x*x*(3-2*x) }
 // footprint rigid, with room for the chord between adjacent mesh vertices.
 function clearPair(part, i, j, field, bone, inverse, pivot, margin) {
   const {pos,s} = part
-  local.fromArray(pos,i).applyMatrix4(inverse).add(pivot)
-  other.fromArray(pos,j).applyMatrix4(inverse).add(pivot)
+  local.set(pos[i], pos[i + 1], pos[i + 2]).applyMatrix4(inverse).add(pivot)
+  other.set(pos[j], pos[j + 1], pos[j + 2]).applyMatrix4(inverse).add(pivot)
   local.x *= s; other.x *= s
   const d0 = field(local.x,local.y,local.z), d1 = field(other.x,other.y,other.z)
   const d = Math.min(d0,d1)

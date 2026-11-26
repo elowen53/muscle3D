@@ -120,7 +120,7 @@ function clearanceAt(blend, humerus) {
     -(SHOULDER.internal + desired[4]) * radians, (SHOULDER.upward + desired[2]) * radians))
   relativeArm.copy(anatomical).multiply(inverseRest).invert().multiply(humeralRotation)
   for (let i = 0; i < humerus.length; i += 3) {
-    contact.fromArray(humerus, i).applyQuaternion(relativeArm).add(head)
+    contact.set(humerus[i], humerus[i + 1], humerus[i + 2]).applyQuaternion(relativeArm).add(head)
     if (scapulaField(contact.x, contact.y, contact.z) < .0012) return false
   }
   return true

@@ -56,17 +56,26 @@ test('lint checks Three.js constructors, typed arrays and allocating methods in 
     export const route = () => new Curve([new Vec()])
     export const spin = () => new Quat()
     export const scratch = () => new Float64Array(12)
-    export const methods = (v, geo) => {
+    export const arr = () => [new Array(4), Array.from({ length: 4 })]
+    export const methods = (v, geo, buf) => {
       geo.computeVertexNormals()
       geo.dispose()
-      return v.clone()
+      for (let i = 0; i < 6; i += 3) {
+        v.fromArray(buf, i)
+        v.toArray(buf, i)
+      }
+      return [v.clone(), v.toArray()]
     }
-  `, file), Array(8).fill('anatomy/no-frame-allocations'))
+  `, file), Array(13).fill('anatomy/no-frame-allocations'))
   assert.deepEqual(await lint(`
     import { Vector3 as Vec } from 'three'
     const scratch = new Vec()
     const weights = new Float32Array(8)
-    export function update(out) { return out.copy(scratch.set(weights[0], 1, 0)) }
+    export function update(out, buf) {
+      scratch.set(weights[0], 1, 0)
+      scratch.toArray(buf)
+      return out.copy(scratch)
+    }
     export function unrelated(Vec, Float32Array) { return [new Vec(), new Float32Array()] }
   `, file), [])
 })

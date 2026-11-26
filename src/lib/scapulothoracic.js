@@ -41,14 +41,19 @@ function sampleRib(number) {
   return profile
 }
 
-export function ribEnvelopeOffset({ x, y, z }) {
+function ensureRibProfiles() {
   ribProfiles ??= Array.from({ length: 10 }, (_, i) => sampleRib(i + 1))
+  return ribProfiles
+}
+
+export function ribEnvelopeOffset({ x, y, z }) {
+  const profiles = ensureRibProfiles()
   const angle = Math.atan2(z, x) * 180 / Math.PI
   const column = (Math.max(firstAngle, Math.min(lastAngle, angle)) - firstAngle) / angleStep
   const i = Math.min(Math.floor(column), angleCount - 2), t = column - i
   let upperRadius = 0, upperHeight = Infinity
   let lowerRadius = 0, lowerHeight = -Infinity
-  for (const profile of ribProfiles) {
+  for (const profile of profiles) {
     const a = profile[i], b = profile[i + 1]
     if (!Number.isFinite(a.radius) || !Number.isFinite(b.radius)) continue
     const radius = a.radius + t * (b.radius - a.radius)

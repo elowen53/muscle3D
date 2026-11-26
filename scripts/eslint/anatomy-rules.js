@@ -43,12 +43,18 @@ const threeConstructors = new Set([
 ])
 
 const nativeConstructors = new Set([
+  'Array',
   'Float32Array', 'Float64Array', 'Int8Array', 'Uint8Array', 'Uint8ClampedArray',
   'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array',
   'Map', 'Set', 'WeakMap', 'WeakSet',
 ])
 
 const hotForbiddenMethods = new Set(['clone', 'computeVertexNormals', 'dispose'])
+const loopTypes = new Set(['ForStatement', 'WhileStatement', 'DoWhileStatement', 'ForInStatement', 'ForOfStatement'])
+
+function isInsideLoop(sourceCode, node) {
+  return sourceCode.getAncestors(node).some(ancestor => loopTypes.has(ancestor.type))
+}
 
 function globalConstructor(sourceCode, node) {
   if (node.type !== 'Identifier' || !nativeConstructors.has(node.name)) return undefined
@@ -77,6 +83,7 @@ const noFrameAllocations = {
       reuse: '动画热路径中创建了 Three.js {{name}}。在初始化阶段分配并原地复用，参照 src/lib/shoulder-loft.js 的 fillShoulderLoft。',
       reuseNative: '动画热路径中分配了 {{name}}。请在模块级或初始化阶段预分配定长缓冲区/容器并原地复用。',
       reuseMethod: '动画热路径中调用了 .{{name}}()。请复用预分配对象或使用原地缓冲区更新（如 updateDeformedNormals）。',
+      scalarLoopIo: '动画热路径循环内调用了 .{{name}}(buf, off)。高频混写类型化数组会触发 V8 多态退化，请改用标量索引直接读写数组元素。',
     },
   },
   create(context) {
@@ -98,8 +105,21 @@ const noFrameAllocations = {
       },
       CallExpression(node) {
         const method = memberName(node.callee)
-        if (hotForbiddenMethods.has(method) && isInsideHotFunction(sourceCode, node, functions)) {
+        if (!isInsideHotFunction(sourceCode, node, functions)) return
+        if (hotForbiddenMethods.has(method)) {
           context.report({ node, messageId: 'reuseMethod', data: { name: method } })
+          return
+        }
+        if (method === 'from' && node.callee.object?.type === 'Identifier' && node.callee.object.name === 'Array') {
+          context.report({ node, messageId: 'reuseNative', data: { name: 'Array.from' } })
+          return
+        }
+        if (method === 'toArray' && node.arguments.length === 0) {
+          context.report({ node, messageId: 'reuseMethod', data: { name: 'toArray' } })
+          return
+        }
+        if ((method === 'toArray' || method === 'fromArray') && isInsideLoop(sourceCode, node)) {
+          context.report({ node, messageId: 'scalarLoopIo', data: { name: method } })
         }
       },
     }

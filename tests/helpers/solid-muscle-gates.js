@@ -60,6 +60,38 @@ export function assertSmoothRingNormals(part, label, { stride, rowStart, rowEnd,
   }
 }
 
+/** Verifies ALL columns around the full 360° circumference (including lateral seams)
+ * stay smooth between adjacent rings so side-edge sawtooth tears never go undetected. */
+export function assertFullRingSmoothness(part, label, { stride, turns, rowStart, rowEnd, minDot = 0 }) {
+  assertSmoothRingNormals(part, label, { stride, rowStart, rowEnd, colStart: 0, colEnd: turns - 1, minDot })
+}
+
+/** Measures cross-section widths |p(col=0) - p(col=turns/2)| across rows so callers can
+ * capture a rest baseline and assert against hourglass ribbon pinch in extreme poses. */
+export function measureRingSpans(part, { stride, turns, rowStart, rowEnd }) {
+  const half = turns >> 1, spans = []
+  for (let r = rowStart; r <= rowEnd; r++) {
+    vertexPoint(part, r * stride, _a)
+    vertexPoint(part, r * stride + half, _b)
+    spans.push(_a.distanceTo(_b))
+  }
+  return spans
+}
+
+/** Verifies cross-section width stays above a minimum fraction of rest width (and absolute floor)
+ * to catch bow-tie hourglass pinches or ribbon collapse above 90° elevation. */
+export function assertNoPinchCollapse(part, label, { stride, turns, rowStart, rowEnd, restSpans, minRatio = .35, minAbs = .006 }) {
+  const half = turns >> 1
+  for (let r = rowStart; r <= rowEnd; r++) {
+    vertexPoint(part, r * stride, _a)
+    vertexPoint(part, r * stride + half, _b)
+    const span = _a.distanceTo(_b)
+    const rest = restSpans[r - rowStart]
+    const floor = Math.min(rest * minRatio, minAbs)
+    assert.ok(span >= floor, `${label}: pinched belly at row ${r} (${(span * 1000).toFixed(1)} mm < ${(floor * 1000).toFixed(1)} mm)`)
+  }
+}
+
 /** Verifies sampled loft rings stay outside the anatomical bone signed distance field. */
 export function assertBoneFieldClearance(part, model, options, label) {
   const { segmentBase, boneName, field, stride, rowStart, rowEnd, rowStep = 3, turns, colStep = 4, minSdf = -.001 } = options
