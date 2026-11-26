@@ -4,7 +4,6 @@ import { FrontSide, Raycaster, Vector3 } from 'three'
 import { ACTIONS } from '../src/data/anatomy.js'
 import { actionPose, createAnatomyModel, REST_POSE } from '../src/lib/anatomy-model.js'
 import { armBoneField } from '../src/lib/arm-bones.js'
-import { SHOULDER } from '../src/lib/shoulder-kinematics.js'
 import { LOFT_ROWS, LOFT_TURNS } from '../src/lib/shoulder-loft.js'
 
 const model = createAnatomyModel()

@@ -35,3 +35,17 @@
 - **先浏览器预览确认外观，再合入主库与跑大批量检查**：动手大改任一肌群形态前，先在浏览器中提供涵盖多视角（前、前外、后外/后侧）、全代表动作（`0%–100%`）、隔离骨骼+目标肌束、隐藏表层遮挡肌查看深层止点、新旧对照及线框模式的预览供确认；外观确认通过后，再接入主库的原地缓冲区复用与双侧对称镜像管线，最后编写与运行全量自动化检查。
 - **规避 `.gitignore` 目录的 Vite 缓存陷阱**：若临时预览页面置于 `test-results/` 等被 `.gitignore` 忽略的目录中，Vite 文件监听不会失效该目录下的外部 `.js` 模块缓存；应将核心建模模块置于受监听的 `src/lib/` 下，并将预览胶水代码内联于预览 `index.html` 中。
 - **实心流形五项自动化门禁与 SDF 基准对齐**：新肌群接入主库后，测试须在全动作行程下验证：(1) 焊接重合接缝后零开放边界边（`boundaryEdges === 0`）且零退化三角形；(2) 全姿态有向体积严格 $> 0$；(3) 肌腹相邻截面环法线无剧烈负跳变；(4) 关键解剖区域无底层体壁裸露且深浅覆盖关系正确（注意 `across = (1 + cos θ) / 2` 参数化下 **`u = 0` 对应 `col = turns / 2`、`u = 1` 对应 `col = 0`**，切勿写反内外侧边界列号）；(5) 全动作防穿模检测须以**真实骨骼与体壁隐式场（SDF）**为准，禁止沿用旧薄壳时代的放大虚拟代理球半径误判贴骨实心侧缘。
+
+## 六、代码检查
+
+提交前运行 `npm run check`。GitHub Actions 在推送和 PR 中运行相同命令，依次检查 ESLint、测试和生产构建。
+
+| 项目规则 | 检查入口 |
+| --- | --- |
+| JavaScript 变量、严格相等和 React Hooks | `eslint.config.js` 启用 ESLint 推荐规则、`eqeqeq` 与 React Hooks 推荐规则。仅占位参数使用下划线前缀。 |
+| 肩、髋等关节的四元数投影 | `anatomy/no-y-axis-quaternion-projection` 检查直接构造四元数或调用 `.set(0, q.y, 0, q.w)` 的写法。肩关节使用 `src/lib/shoulder-kinematics.js` 的 `armSwing`。 |
+| 实心网格的外向绕序 | `anatomy/no-double-sided-model-material` 拦截 `src/lib/` 中新增的 Three.js `DoubleSide` 用法。几何测试验证胸大肌、三角肌等目标的有向体积、封闭性和绕序。 |
+| 动画热路径的显式 Three.js 分配 | `anatomy/no-frame-allocations` 检查 `eslint.config.js` 所列函数和 `src/lib/**/*.hot.js` 中函数体的 `new Vector3`、`new CatmullRomCurve3`、`new BufferGeometry`。新增热路径时使用 `.hot.js` 或登记已有模块中的入口与被调用的热函数。静态检查覆盖直接构造，逐帧分配仍由性能验证补充。 |
+| 隐式场避障、覆盖和动态几何 | 对目标肌群使用现有 `tests/` 几何测试，并按第五节补全对应动作与真实骨面/体壁检查。 |
+
+`eslint-suppressions.json` 记录旧建模管线的热路径分配和双面材质，以及 `Scene.jsx` 中同步报告 WebGL 初始化失败的状态更新。基线按文件和规则记录次数。修复历史问题后运行 `npx eslint . --prune-suppressions` 缩减基线。行内 ESLint 配置已禁用。

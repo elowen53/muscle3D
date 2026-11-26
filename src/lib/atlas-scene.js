@@ -103,6 +103,8 @@ function paint(){
 
 const cam={theta:rad(25),phi:rad(84),dist:4.5,tx:0,ty:.92,goal:null};
 const focusTarget=new THREE.Vector3();
+const lightOffset=new THREE.Vector3();
+const lightAxis=new THREE.Vector3(0,1,0);
 function frameFocus(focus){
   const [height,distance]={pelvis:[.97,.85],shoulder:[1.43,1.25],knee:[.50,.65]}[focus]||[.92,4.5];
   cam.ty=height;cam.dist=distance;cam.tx=0;
@@ -116,7 +118,7 @@ function updCam(){
   focusTarget.x+=cam.tx;focusTarget.y+=cam.ty;
   camera.position.set(cam.dist*sp*Math.sin(cam.theta),cam.dist*Math.cos(cam.phi),cam.dist*sp*Math.cos(cam.theta)).add(focusTarget);
   camera.lookAt(focusTarget);
-  key.position.copy(camera.position).add(new THREE.Vector3(1.5,3,0).applyAxisAngle(new THREE.Vector3(0,1,0),cam.theta));
+  key.position.copy(camera.position).add(lightOffset.set(1.5,3,0).applyAxisAngle(lightAxis,cam.theta));
   rim.position.set(-camera.position.x,2.5,-camera.position.z);
 }
 function resize(){

@@ -4,7 +4,7 @@
 
 ## 本地开发
 
-需要 Node.js 20.19+（20.x）或 22.12+。
+需要 Node.js 20.19+（20.x）、22.13+（22.x）或 24+。
 
 ```powershell
 npm install
@@ -14,10 +14,14 @@ npm run dev
 浏览器打开终端显示的地址，默认是 http://127.0.0.1:5173。React 项目通过开发服务器运行，不再直接双击 `index.html`。
 
 ```powershell
+npm run lint      # JavaScript、JSX、React Hooks 和解剖模型规则
 npm test          # 数据、交互状态、动画时间轴，以及全部动作的关节几何回归（约 1 分钟）
 npm run build     # 生产构建，输出 dist/
 npm run preview   # 本地预览生产构建
+npm run check     # 依次执行 lint、测试和构建，与 GitHub Actions 一致
 ```
+
+修复 ESLint 报错时，可在项目根目录运行 `npm run lint` 复查。历史问题的基线和解剖规则的检查范围见 [AGENTS.md](AGENTS.md#六代码检查)。
 
 ## 功能
 

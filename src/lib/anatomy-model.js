@@ -761,7 +761,7 @@ function rebuild(P){
       // which the shell thins into the twisting tendon.
       insertionFade=.1+.4*(1-clamp(aligned));
       const I3=footprint<1?I2.map(p=>p.map((x,k)=>Ic[k]+footprint*(x-Ic[k]))):I2;
-      const M3=d.M.map((m,i)=>{
+      const M3=d.M.map((_,i)=>{
         const r=rest[i],extension=sm(Math.max(0,_q.x)/.3),h=Math.max(0,need(O2[i],I3[i])+r.mound*Math.min(1,span(O2[i],I3[i])/r.span)*(1-.12*extension));
         return O2[i].map((x,k)=>(x+I3[i][k])/2+r.dir[k]*h);
       });
@@ -772,7 +772,7 @@ function rebuild(P){
         const l=Math.hypot(...across);if(l<.4)return null;
         const e=across.map(x=>x/l);return{e,a:dot(sub(M[i+1],M[i]),e)};
       };
-      const widths=d.drapeWidths??=d.M.slice(1).map((m,i)=>gap(d.O,d.I,d.M,i));
+      const widths=d.drapeWidths??=d.M.slice(1).map((_,i)=>gap(d.O,d.I,d.M,i));
       const push=widths.map((w0,i)=>{
         const now=w0&&gap(O2,I3,M3,i);if(!now)return[0,0,0];
         const sign=Math.sign(w0.a),deficit=Math.max(0,(dy.drapeWidth??.8)*Math.abs(w0.a)-now.a*sign);
@@ -793,7 +793,7 @@ function rebuild(P){
         return O.map((x,k)=>2*(v-.5)*(v-1)*x-4*v*(v-1)*M[k]+2*v*(v-.5)*I[k]+w[k]*g);
       };
     }
-    if(d.M&&fromScap)M2=d.M.map((m,i)=>{const o=scapNow(m),n=toRef(m),t=dy.mi??.35;return[o[0]+(n[0]-o[0])*t,o[1]+(n[1]-o[1])*t,o[2]+(n[2]-o[2])*t];});
+    if(d.M&&fromScap)M2=d.M.map(m=>{const o=scapNow(m),n=toRef(m),t=dy.mi??.35;return[o[0]+(n[0]-o[0])*t,o[1]+(n[1]-o[1])*t,o[2]+(n[2]-o[2])*t];});
     else if(d.M&&dy.md){   /* 肌腹控制点 = 新的“起点-止点”连线中点 + 静止时的隆起量（随关节转动一半） */
       M2=d.M.map((m,i)=>{const o=d.O[i],r=d.I[i],n=I2[i];
         _p.set((m[0]-(o[0]+r[0])/2)*s,m[1]-(o[1]+r[1])/2,m[2]-(o[2]+r[2])/2).applyQuaternion(_q2);
@@ -1007,7 +1007,7 @@ makePart({name:'glenoid-labrum',bone:true,geometry:buildGlenoidLabrum(),dyn:SCAP
 
 /* ---------- 各肌肉的形状（左侧，自动镜像到右侧） ---------- */
 const sh=(O,I,T,o)=>({t:'s',O,I,T,...o}), tu=(P,w,d,o)=>({t:'t',P,w,d,...o,...(o?.pathStops?{dyn:{ref:'root',ins:'hip'}}:{})});
-const TH_ARM=[[0,'thorax'],[.7,'thorax'],[1,'uarm']],DELT=[[0,'girdle'],[.2,'girdle'],[.75,'uarm'],[1,'uarm']],TT=[[0,'T'],[1,'T']];
+const TT=[[0,'T'],[1,'T']];
 const HEAD=.043,ARMD={ref:'thorax',ins:'uarm'},ARMB={...ARMD,ball:HEAD},CUFF={...ARMB,org:'scap'},ONSCAP={ref:'thorax',ins:'scap'},ARM={ax:[.2,0]},LEG={ax:[.095,0]};
 const QUAD={...LEG,pathExtensorWrap:{joint:'knee',parent:'hip',r:.040,femoralWrap:true},pathStops:[[0,'hip'],[.75,'hip'],[1,'patella']]};
 // Triceps tendon wraps the posterior distal humerus/trochlea (bone radius ≤ 15 mm plus tendon thickness).
@@ -1120,7 +1120,7 @@ const SHAPES={
    [[.193,.87,.006],[.185,.835,-.008],[.151,.800,-.027],[.126,.782,-.038]],.034,
    {name:'gluteus-maximus',M:[[.156,.975,-.095],[.145,.931,-.127],[.115,.888,-.132],[.072,.847,-.115]],
      wrap:false,depthDirection:[.18,0,-1],dyn:{ref:'root',ins:'hip',md:true,m:.35,ball:.065,stableSide:true},nu:18,nv:22,ax:[.055,0],t0:.04,t1:.30,
-     mod:(u,v)=>({h:.005+.995*(1-sm((v-.4)/.3)),t:0})})],
+     mod:(_,v)=>({h:.005+.995*(1-sm((v-.4)/.3)),t:0})})],
  // Fan from the outer iliac wing to the lateral/superior greater trochanter;
  // posterior fibres lie beneath maximus while the superior crescent stays exposed.
  glute_med:[sh([iliacPoint(1.045,-.050,.007),iliacPoint(1.073,-.018,.007),iliacPoint(1.065,.025,.007),iliacPoint(1.010,.060,.007)],
@@ -1237,7 +1237,7 @@ function setCol(m,hex,tendHex){
 }
 
 /* ---------- 姿态 ---------- */
-const Lt=.43,Ls=.42,QI=new THREE.Quaternion();
+const Lt=.43,Ls=.42;
 const _eu=new THREE.Euler(0,0,0,'YZX'),_qh=new THREE.Quaternion(),_qg=new THREE.Quaternion();
 function applyPose(p,side){
   const a=rad(p.thighA),b=rad(p.shinB),T=rad(p.tilt);

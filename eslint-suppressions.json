@@ -1,0 +1,15 @@
+{
+  "src/components/Scene.jsx": {
+    "react-hooks/set-state-in-effect": {
+      "count": 1
+    }
+  },
+  "src/lib/anatomy-model.js": {
+    "anatomy/no-double-sided-model-material": {
+      "count": 5
+    },
+    "anatomy/no-frame-allocations": {
+      "count": 26
+    }
+  }
+}

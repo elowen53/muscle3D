@@ -39,8 +39,8 @@ function verifyClosedSolid(part, label) {
 
 test('pectoralis heads are closed watertight solids that stay in sulcus contact throughout every action', () => {
   for (const part of chest) assert.equal(part.mesh.material.side, FrontSide)
-  const stride = LOFT_TURNS + 1, half = LOFT_TURNS / 2
-  const a = new Vector3(), b = new Vector3(), tri = new Triangle(), closest = new Vector3()
+  const stride = LOFT_TURNS + 1
+  const a = new Vector3(), tri = new Triangle(), closest = new Vector3()
 
   pose(REST_POSE)
   for (const part of chest) verifyClosedSolid(part, `rest/${part.m.id}/${part.s}`)
