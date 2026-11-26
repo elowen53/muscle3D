@@ -14,6 +14,16 @@ const restAC = new Vector3(...CLAVICLE_AC)
 const clavicleAxis = restAC.clone().sub(sc)
 const span = clavicleAxis.length()
 clavicleAxis.normalize()
+const restArmAxis = new Vector3(0, -1, 0)
+const fallbackSwingAxis = new Vector3(0, 0, 1)
+
+/** Twist-free Donders swing of the humeral shaft axis (0,-1,0) under rotation q,
+ * free of the 180-degree (0, q.y, 0, q.w) projection singularity. */
+export function armSwing(q, out = new Quaternion()) {
+  const axis = restArmAxis.clone().applyQuaternion(q)
+  if (axis.y > .999999) return out.setFromAxisAngle(fallbackSwingAxis, Math.PI)
+  return out.setFromUnitVectors(restArmAxis, axis.normalize())
+}
 
 // C1 monotone interpolation. These are an atlas calibration of the published
 // trend, NOT digitized subject data or a universal 2:1 rule. See the anatomy note.
@@ -135,8 +145,11 @@ export function shoulderKinematics(p) {
     + 4*reachBack + .06*axial + 5*shrugExcursion)
   const posteriorRoll=rad(31*smooth(e/120) + 5*shrugExcursion)
   const swing=new Quaternion().setFromEuler(new Euler(0,retractionSC,elevationSC,'YZX'))
-  const clavicleRotation=swing.clone().multiply(new Quaternion().setFromAxisAngle(clavicleAxis,-posteriorRoll))
   const ac=clavicleAxis.clone().multiplyScalar(span).applyQuaternion(swing).add(sc)
+  // Pure twist-free swing from rest clavicleAxis to the displaced AC direction avoids
+  // leaking sagittal elevationSC into parasitic axial roll along the retracted shaft.
+  const pureClavicleSwing=new Quaternion().setFromUnitVectors(clavicleAxis,ac.clone().sub(sc).normalize())
+  const clavicleRotation=pureClavicleSwing.multiply(new Quaternion().setFromAxisAngle(clavicleAxis,-posteriorRoll))
   const correction=slidingCorrection(e, planeWeight, ac, upward, posteriorTilt, internalDelta)
   upward-=correction
   internalDelta+=correction*inwardRotationRatio

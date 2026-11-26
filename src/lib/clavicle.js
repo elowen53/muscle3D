@@ -75,10 +75,19 @@ export function buildManubrium() {
   const geometry=new ExtrudeGeometry(shape,{depth:.010,bevelEnabled:true,bevelThickness:.001,bevelSize:.001,bevelSegments:2,steps:1,curveSegments:8})
   const positions=geometry.attributes.position.array
   const R={b:[],o:[],tend:[],v:[],uv:[],idx:[],e0:[0,0,0],e1:[0,0,0]}
+  const welded=new Map()
   for(let i=0;i<positions.length;i+=3) {
     const [x,y,z]=positions.slice(i,i+3)
-    R.b.push(x,y,z+.055+(1.49-y)*.48);R.o.push(0,0,0)
-    R.tend.push(0);R.v.push(0);R.uv.push(0,0);R.idx.push(i/3)
+    const px=x,py=y,pz=z+.055+(1.49-y)*.48
+    const key=`${Math.round(px*1e6)},${Math.round(py*1e6)},${Math.round(pz*1e6)}`
+    let id=welded.get(key)
+    if(id===undefined){
+      id=R.tend.length
+      welded.set(key,id)
+      R.b.push(px,py,pz);R.o.push(0,0,0)
+      R.tend.push(0);R.v.push(0);R.uv.push(0,0)
+    }
+    R.idx.push(id)
   }
   geometry.dispose()
   return R

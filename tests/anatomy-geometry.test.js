@@ -29,7 +29,7 @@ const model = createAnatomyModel()
 // What the default view draws: superficial muscles (deep ones are hidden) and the torso underlayer.
 const visibleParts = model.parts.filter((part) => !part.d.bone && !(part.m && part.m.deep))
 const centre = new Vector3()
-const cuffFootprints = new Set(['supra','infra','subscap'])
+const cuffFootprints = new Set(['supra','infra','subscap','pec_clav','pec_stern','delt_ant','delt_mid','delt_post'])
 
 function setPose(pose, side) {
   model.applyPose(pose, side)
