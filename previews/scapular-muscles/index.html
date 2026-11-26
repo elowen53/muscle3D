@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>肩胛附着肌群 · 形态对照</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#19292c;color:#eff3eb;font:15px/1.45 "Segoe UI",system-ui,sans-serif}
+header,footer{padding:14px clamp(14px,3vw,40px)}h1{margin:0 0 10px;font-size:22px}h2{font-size:16px;margin:0}
+.controls,footer{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px}label{display:inline-flex;align-items:center;gap:6px}
+select,button{font:inherit;color:inherit;background:#263b40;border:1px solid #597077;border-radius:4px;padding:4px 8px}
+button{cursor:pointer}button:hover{background:#314c52}button[aria-pressed="true"]{background:#3f6b64;border-color:#89c9af}
+input{accent-color:#89c9af}main{position:relative;display:grid;grid-template-columns:1fr 1fr;background:#162427;height:clamp(420px,66vh,900px);cursor:grab;user-select:none}
+main.dragging{cursor:grabbing}
+canvas{position:absolute;width:100%;height:100%;inset:0}section{position:relative;padding:12px 18px;border:1px solid #425454;pointer-events:none}
+#error{position:absolute;top:18%;left:3%;color:#ffd1b8;pointer-events:none}.key{display:inline-flex;align-items:center;gap:6px}.key i{width:10px;height:10px;border-radius:50%}
+footer{font-size:13px;color:#d4dcd5;justify-content:space-between}.legend{display:flex;flex-wrap:wrap;gap:8px 14px}
+#meter{min-width:3em;font-variant-numeric:tabular-nums}#hint{color:#9ab2b5;font-size:12px}
+@media(max-width:650px){header{padding:12px}.controls{gap:8px}main{height:840px;grid-template-columns:1fr;grid-template-rows:1fr 1fr}}
+</style>
+<header><h1>肩胛附着肌群形态对照</h1>
+<div class="controls">
+<label>动作<select id="pose"></select></label>
+<label>行程<input type="range" id="progress" min="0" max="100" value="0"><output id="meter"></output></label>
+<button id="play" type="button" aria-pressed="false">播放</button>
+<label>视角<select id="view"><option value="0">前面</option><option value="55">前外侧</option><option value="100">外侧</option><option value="145" selected>后外侧</option><option value="180">后面</option><option value="top">顶视</option></select></label>
+<button id="resetView" type="button">重置视角</button>
+<label>肌群<select id="target"><option value="">全部目标肌</option></select></label>
+<label>分束<select id="bundle"><option value="">全部分束</option></select></label>
+<label><input id="context" type="checkbox">显示邻近浅层肌</label>
+<label><input id="peel" type="checkbox">隐藏斜方肌看深层止点</label>
+<label><input id="xray" type="checkbox">骨骼半透明</label>
+<label><input id="hideBone" type="checkbox">隐藏肩胛骨和肱骨</label>
+<label><input id="wire" type="checkbox">肌束线框</label>
+</div></header>
+<main><section><h2>主库肌群</h2><small id="oldDetail"></small></section><section><h2>候选实心肌束</h2></section><output id="error">正在构建骨骼和肌束…</output></main>
+<footer><div class="legend" id="legend"></div><span id="hint">左键拖动旋转 · 滚轮缩放 · 右键/Shift拖动平移 · <span id="perf"></span></span></footer>
+<script type="module">
+import * as THREE from 'three'
+import { ACTIONS } from '/src/data/anatomy.js'
+import { createAnatomyModel, actionPose, REST_POSE } from '/src/lib/anatomy-model.js'
+import { createShoulderSolver } from '/src/lib/shoulder-ik.js'
+import { createScapularMuscles, scapularColours } from '/src/lib/scapular-muscles.js'
+const el=id=>document.getElementById(id),main=document.querySelector('main'),panels=[...main.querySelectorAll('section')]
+const shoulderKeys=['shAbd','shFlex','shRot','shHoriz','shrug']
+const actions=ACTIONS.filter(a=>shoulderKeys.some(k=>k in a.to||k in (a.from||{})))
+const add=(id,text,value)=>el(id).add(new Option(text,value))
+for(const a of actions)add('pose',a.cn,a.id)
+add('pose','肩胛平面抬举（35°）','plane')
+add('pose','站立中立位','rest')
+el('pose').value='sh_abd'
+try{
+  const renderer=new THREE.WebGLRenderer({antialias:true})
+  renderer.setClearColor(0x162427);renderer.setPixelRatio(Math.min(1.5,devicePixelRatio));main.prepend(renderer.domElement)
+  const model=createAnatomyModel(),solve=createShoulderSolver()
+  model.applyPose(REST_POSE);model.skinAll({visibleOnly:true})
+  const candidate=createScapularMuscles(model,solve(REST_POSE))
+  const scene=new THREE.Scene(),light=new THREE.DirectionalLight(0xfff0e3,1.95)
+  scene.add(model.body,candidate.group,light,new THREE.HemisphereLight(0xfffaee,0x92a4ad,1.48))
+  const ids=Object.keys(scapularColours),surround=['pec_clav','pec_stern','delt_ant','delt_mid','delt_post','lat','oblique','supra','infra','subscap']
+  const existing=model.parts.filter(p=>p.s===1&&ids.includes(p.m?.id))
+  const donors=model.parts.filter(p=>p.s===1&&['supra','lat'].includes(p.m?.id))
+  for(const id of ids){
+    const m=model.MUSCLES.find(m=>m.id===id)
+    add('target',m.cn,id);model.setCol(m,scapularColours[id],model.C_TEND)
+    const span=document.createElement('span'),dot=document.createElement('i')
+    span.className='key';dot.style.background='#'+scapularColours[id].toString(16)
+    span.append(dot,m.cn);el('legend').append(span)
+  }
+  for(const m of model.MUSCLES)if(surround.includes(m.id))model.setCol(m,0x8f817c,model.C_TEND)
+  const camera=new THREE.PerspectiveCamera(32,1,.01,5),target=new THREE.Vector3(),offset=new THREE.Vector3()
+  const visibleBones=/^(clavicleL|scapulaL|humerusL|cranium|manubrium|sternum-body|xiphoid|rib-\d+L|costal-cartilage-\d+L|[CT]\d+)$/
+  const boneMaterials=new Set()
+  model.body.traverse(o=>{if(o.isMesh&&visibleBones.test(o.name))boneMaterials.add(o.material)})
+  const baseGroups={trap:['trap-clav trap-ac','trap-mid','trap-low'],rhomboid:['rhom-min','rhom-maj']}
+  function oldPartSelected(p,key){
+    if(!key)return true
+    if(baseGroups[p.m.id]){
+      const pieces=existing.filter(q=>q.m.id===p.m.id)
+      return baseGroups[p.m.id][pieces.indexOf(p)]?.split(' ').includes(key)
+    }
+    return true
+  }
+  function options(){
+    const id=el('target').value
+    el('bundle').length=1
+    for(const d of candidate.bundles)if(id===d.mid)add('bundle',d.label,d.key)
+    el('bundle').disabled=!id
+  }
+  // Synchronized orbit camera state shared by both viewports.
+  const cam={az:145*Math.PI/180,el:.045,zoom:1,panY:0}
+  function applyPresetView(){
+    const v=el('view').value
+    if(v==='top'){cam.az=135*Math.PI/180;cam.el=1.22}
+    else{cam.az=Number(v)*Math.PI/180;cam.el=.045}
+    cam.zoom=1;cam.panY=0
+  }
+  let cachedPose='',lastUpdateMs=0
+  function update(){
+    const id=el('pose').value,t=Number(el('progress').value)/100,action=actions.find(a=>a.id===id)
+    const p=action?actionPose(action,t):id==='plane'?{...REST_POSE,shAbd:180*t,shHoriz:35}:REST_POSE
+    el('progress').disabled=id==='rest';el('meter').value=id==='rest'?'静止':Math.round(t*100)+'%'
+    const selected=el('target').value,key=el('bundle').value,wire=el('wire').checked,xray=el('xray').checked
+    for(const mat of boneMaterials){
+      mat.transparent=xray;mat.opacity=xray?.32:1;mat.depthWrite=!xray;mat.needsUpdate=true
+    }
+    const show=mid=>(!selected||selected===mid)&&(!el('peel').checked||mid!=='trap')
+    model.body.traverse(o=>{if(o.isMesh)o.visible=visibleBones.test(o.name)})
+    if(el('hideBone').checked)for(const name of ['scapulaL','humerusL'])model.body.getObjectByName(name).visible=false
+    el('oldDetail').textContent=key&&['serratus','pec_minor'].includes(selected)?'主库对照显示该肌群全部现有网格':''
+    for(const part of existing){part.mesh.visible=show(part.m.id)&&oldPartSelected(part,key);part.mesh.material.wireframe=wire}
+    if(el('context').checked)for(const m of model.MUSCLES){
+      if(surround.includes(m.id))for(const part of m.parts)part.mesh.visible=part.s===1
+    }
+    for(const d of donors)d.mesh.visible=true
+    model.applyPose(p);model.skinAll({visibleOnly:true})
+    for(const d of donors)d.mesh.visible=el('context').checked
+    if(cachedPose!==id+'/'+t){
+      for(const d of candidate.bundles)d.mesh.visible=true
+      const t0=performance.now()
+      candidate.update(solve(p))
+      lastUpdateMs=performance.now()-t0
+      el('perf').textContent=`更新 ${lastUpdateMs.toFixed(1)} ms`
+      cachedPose=id+'/'+t
+    }
+    for(const d of candidate.bundles){d.mesh.visible=show(d.mid)&&(!key||d.key===key);d.mesh.material.wireframe=wire}
+    const bounds=main.getBoundingClientRect()
+    renderer.setSize(bounds.width,bounds.height,false);renderer.setScissorTest(true)
+    target.set(.08,(selected==='levator'?1.53:1.43)+cam.panY,-.026).sub(model.piv.thorax).applyMatrix4(model.seg.thorax.matrixWorld)
+    const cosEl=Math.cos(cam.el),sinEl=Math.sin(cam.el)
+    for(let i=0;i<2;i++){
+      candidate.group.visible=!!i
+      if(i)for(const p of existing)p.mesh.visible=false
+      const box=panels[i].getBoundingClientRect()
+      renderer.setViewport(box.left-bounds.left,bounds.bottom-box.bottom,box.width,box.height)
+      renderer.setScissor(box.left-bounds.left,bounds.bottom-box.bottom,box.width,box.height)
+      camera.aspect=box.width/box.height;camera.updateProjectionMatrix()
+      const dist=(selected==='levator'?.60:1.03)*cam.zoom/Math.min(1,camera.aspect)
+      camera.position.copy(target).addScaledVector(offset.set(Math.sin(cam.az)*cosEl,sinEl,Math.cos(cam.az)*cosEl),dist)
+      camera.lookAt(target);light.position.copy(camera.position).add(offset.set(.2,1,.3));renderer.render(scene,camera)
+    }
+    el('error').value='';document.documentElement.dataset.ready='true'
+  }
+  let drag=null
+  main.addEventListener('pointerdown',e=>{
+    drag={x:e.clientX,y:e.clientY,pan:e.shiftKey||e.button===2}
+    main.setPointerCapture(e.pointerId);main.classList.add('dragging')
+  })
+  main.addEventListener('pointermove',e=>{
+    if(!drag)return
+    const dx=e.clientX-drag.x,dy=e.clientY-drag.y
+    drag.x=e.clientX;drag.y=e.clientY
+    if(drag.pan)cam.panY=Math.max(-.25,Math.min(.25,cam.panY+dy*.0012*cam.zoom))
+    else{
+      cam.az-=dx*.008
+      cam.el=Math.max(-1.25,Math.min(1.42,cam.el+dy*.007))
+    }
+    update()
+  })
+  const endDrag=()=>{drag=null;main.classList.remove('dragging')}
+  main.addEventListener('pointerup',endDrag);main.addEventListener('pointercancel',endDrag)
+  main.addEventListener('contextmenu',e=>e.preventDefault())
+  main.addEventListener('wheel',e=>{
+    e.preventDefault()
+    cam.zoom=Math.max(.35,Math.min(2.2,cam.zoom*Math.exp(e.deltaY*.0012)))
+    update()
+  },{passive:false})
+  let playing=false,playPhase=0,lastTick=0
+  function tick(now){
+    if(!playing)return
+    const dt=Math.min(.05,(now-lastTick)/1000);lastTick=now
+    playPhase=(playPhase+dt*.32)%2
+    const val=playPhase<=1?playPhase:2-playPhase
+    el('progress').value=Math.round(val*100)
+    update()
+    requestAnimationFrame(tick)
+  }
+  el('play').addEventListener('click',()=>{
+    if(el('pose').value==='rest')el('pose').value='sh_abd'
+    playing=!playing
+    el('play').setAttribute('aria-pressed',String(playing))
+    el('play').textContent=playing?'暂停':'播放'
+    if(playing){playPhase=Number(el('progress').value)/100;lastTick=performance.now();requestAnimationFrame(tick)}
+  })
+  el('view').addEventListener('input',()=>{applyPresetView();update()})
+  el('resetView').addEventListener('click',()=>{applyPresetView();update()})
+  options();el('target').addEventListener('input',options)
+  document.querySelector('.controls').addEventListener('input',e=>{if(e.target!==el('view'))update()})
+  new ResizeObserver(update).observe(main);update()
+}catch(e){el('error').value=String(e);throw e}
+</script>
+</html>

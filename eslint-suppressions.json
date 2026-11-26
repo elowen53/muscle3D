@@ -12,7 +12,7 @@
       "count": 1
     },
     "anatomy/no-open-muscle-shell": {
-      "count": 21
+      "count": 14
     }
   },
   "src/lib/anatomy-skinning.js": {

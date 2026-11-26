@@ -87,7 +87,15 @@ export function sheetPoint(d,u,v){
     if(!d.wrappedPath&&d.ball&&d.ball.D){   // 绕关节球：整条肌束先朝同一侧平滑弯出（两端附着点不动）
       const D=column.D,t=(v-column.V)/.22,g=Math.exp(-t*t)*sm(v/.06)*sm((1-v)/.06);
       p[0]+=D[0]*g;p[1]+=D[1]*g;p[2]+=D[2]*g;}
-    if(d.wrap!==false)wrapPt(p,.003);if(d.ball)wrapBall(p,d.ball,column.E);return p;
+    if(d.wrap!==false)wrapPt(p,.003);
+    if(d.ball?.lateralWrap){
+      // In terminal forward reach all latissimus fibres pass the lateral
+      // side of the same head. A common tangent avoids opposite radial exits.
+      const [cx,cy,cz]=d.ball.c,r=d.ball.r;
+      const offset=r-((p[1]-cy)**2+(p[2]-cz)**2)/(2*r)-(p[0]-cx);
+      p[0]+=Math.max(0,offset)*d.ball.lateralWrap*sm(v/.35)*sm((1-v)/.06);
+    }
+    if(d.ball)wrapBall(p,d.ball,column.E);return p;
 }
 export function surfaceBuffer(n,topology=false){
   return {b:new Float64Array(3*n),o:new Float64Array(3*n),tend:new Float64Array(n),v:new Float64Array(n),uv:topology?new Float64Array(2*n):null,idx:topology?[]:null};

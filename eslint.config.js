@@ -13,6 +13,7 @@ const hotFunctions = {
   'src/lib/muscle-surface.js': ['updateDeformedNormals', 'smoothMuscleSeam'],
   'src/lib/pelvis.js': ['hipRotation'],
   'src/lib/rotator-cuff.js': ['guideSupraspinatus'],
+  'src/lib/scapular-muscles.js': ['preparePose', 'computeBundle', 'ensureSoftBed', 'updateInto'],
   'src/lib/scapulothoracic.js': ['ribEnvelopeOffset', 'scapulothoracicGaps'],
   'src/lib/shoulder-kinematics.js': ['armSwing'],
   'src/lib/shoulder-loft.js': [

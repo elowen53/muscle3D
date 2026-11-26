@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>肩胸骨骼链 · 运动学对照</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#17252b;color:#edf3f1;font:15px/1.45 "Segoe UI",system-ui,sans-serif}
+header,footer{padding:16px clamp(14px,3vw,36px)}h1{font-size:24px;margin:0 0 12px}h2{font-size:17px;margin:0}
+.controls,footer{display:flex;align-items:center;flex-wrap:wrap;gap:10px 18px}label{display:inline-flex;align-items:center;gap:7px}
+select,button{color:inherit;font:inherit;border:1px solid #557077;border-radius:5px;background:#25383e;padding:5px 9px}
+input{accent-color:#7ed9c6}output{font-variant-numeric:tabular-nums}main{position:relative;display:grid;grid-template-columns:1fr 1fr;height:clamp(350px,65vh,850px);background:#142127}
+canvas{position:absolute;width:100%;height:100%;inset:0}section{padding:14px 20px;position:relative;pointer-events:none;border:1px solid #3b5055}
+section output{display:block;font-size:13px;color:#c7d8d7}#error{color:#ffb9ae;position:absolute;top:20%;left:2%;white-space:pre-wrap}
+footer{color:#c5d6d7;font-size:14px}.key{display:inline-flex;gap:6px;align-items:center}.key i{width:10px;height:10px;border-radius:50%}#measurement{display:block;width:100%}
+@media(max-width:650px){main{height:800px;grid-template-columns:1fr;grid-template-rows:1fr 1fr}header{padding:12px}.controls{gap:8px 12px}}
+</style>
+<header><h1>肩胸骨骼链运动对照</h1>
+<div class="controls">
+<label>动作<select id="action"></select></label>
+<label>行程<input id="progress" type="range" min="0" max="100" value="85"><output id="progressText"></output></label>
+<label>视角<select id="view"><option value="0">前面</option><option value="45">前外侧</option><option value="135" selected>后外侧</option><option value="180">后面</option></select></label>
+<label>隔离<select id="layer"><option value="bones">仅骨骼</option><option value="deep">骨骼与深层肌</option><option value="all">骨骼与肩胸肌群</option></select></label>
+<label>目标肌束<select id="muscle"><option value="">按层显示</option></select></label>
+<label><input type="checkbox" id="wire">线框</label>
+<label><input type="checkbox" id="obstacles">胸廓与颈部包绕体</label>
+<label>节律增益<input id="gain" type="range" min="0" max="100" value="100"><output id="gainText"></output></label>
+<label>下角吸附<input id="wing" type="range" min="0" max="100" value="100"><output id="wingText"></output></label>
+</div></header>
+<main>
+<section><h2>接入前</h2><output id="old"></output></section>
+<section><h2>已接入的 IK</h2><output id="candidate"></output></section>
+<output id="error">正在构建骨骼网格…</output>
+</main>
+<footer><span class="key"><i style="background:#7ec5b0"></i>肩胛骨</span><span class="key"><i style="background:#dca66c"></i>锁骨</span>
+<span class="key"><i style="background:#b3cde3"></i>肱骨</span><button id="measure" disabled>测量当前候选姿态</button>
+<output id="measurement" aria-live="polite"></output></footer>
+<script type="module">
+import * as THREE from 'three'
+import { ACTIONS } from '/src/data/anatomy.js'
+import { createAnatomyModel, actionPose, REST_POSE } from '/src/lib/anatomy-model.js'
+import { shoulderKinematics } from './legacy.js'
+import { createShoulderSolver } from '/src/lib/shoulder-ik.js'
+import { createShoulderClearanceProbe } from '/src/lib/shoulder-clearance.js'
+import { ThoraxEllipsoid, CervicalCapsule } from '/src/lib/shoulder-obstacles.hot.js'
+const el = id => document.getElementById(id)
+const main = document.querySelector('main'), panels = [...main.querySelectorAll('section')]
+const shoulderKeys = ['shAbd','shFlex','shRot','shHoriz','shrug']
+const actions = ACTIONS.filter(a => shoulderKeys.some(k => k in a.to || k in (a.from || {})))
+const ids = ['pec_clav','pec_stern','pec_minor','delt_ant','delt_mid','delt_post','trap','rhomboid','levator',
+  'serratus','supra','infra','teres_minor','subscap','teres','lat','triceps','biceps','coraco']
+const deep = new Set(['pec_minor','rhomboid','levator','serratus','supra','infra','teres_minor','subscap','teres','coraco'])
+const opt = (id,label,value) => el(id).add(new Option(label,value))
+for (const a of actions) opt('action',a.cn,a.id)
+opt('action','肩胛平面抬举（35°）','plane')
+opt('action','标准冠状面外展（0–180°）','coronal')
+opt('action','站立中立位','rest')
+el('action').value = 'sh_abd'
+const rendering = { antialias:true }
+try {
+  const renderer = new THREE.WebGLRenderer(rendering)
+  renderer.setClearColor(0x142127)
+  renderer.setPixelRatio(Math.min(devicePixelRatio,1.5))
+  main.prepend(renderer.domElement)
+  const solve = createShoulderSolver()
+  const old = createAnatomyModel({solveShoulder:shoulderKinematics}), candidate = createAnatomyModel({ solveShoulder:solve })
+  for (const m of candidate.MUSCLES) if(ids.includes(m.id)) opt('muscle',m.cn,m.id)
+  const probe = createShoulderClearanceProbe(candidate)
+  const envelope = new THREE.Group()
+  candidate.seg.thorax.add(envelope)
+  const fieldMaterial = new THREE.MeshBasicMaterial({color:0x609aab,wireframe:true,transparent:true,opacity:.38})
+  const chest = new THREE.Mesh(new THREE.SphereGeometry(1,26,18),fieldMaterial)
+  const e = ThoraxEllipsoid, c = CervicalCapsule
+  chest.position.set(e.x,e.y,e.z).sub(candidate.piv.thorax)
+  chest.scale.set(e.rx,e.ry,e.rz)
+  const neck = new THREE.Mesh(new THREE.CapsuleGeometry(1,(c.y1-c.y0)/c.ry,6,20),fieldMaterial)
+  neck.position.set(c.x,(c.y0+c.y1)/2,c.z).sub(candidate.piv.thorax)
+  neck.scale.set(c.rx,c.ry,c.rz)
+  envelope.add(chest,neck)
+  const camera = new THREE.PerspectiveCamera(32,1,.01,8)
+  const target = new THREE.Vector3(), offset = new THREE.Vector3()
+  const models = [old,candidate]
+  const scenes = models.map(model => {
+    const scene = new THREE.Scene(), key = new THREE.DirectionalLight(0xfff0d8,2.2)
+    scene.add(model.body,key,new THREE.HemisphereLight(0xf1f8ff,0xb0a59c,1.6))
+    for (const [meshName,color] of [['clavicleL',0xdca66c],['scapulaL',0x7ec5b0],['humerusL',0xb3cde3]]) {
+      model.body.getObjectByName(meshName).material = new THREE.MeshStandardMaterial({color,roughness:.65})
+    }
+    for (const m of model.MUSCLES) if(ids.includes(m.id)) model.setCol(m,m.base,model.C_TEND)
+    return {scene,key}
+  })
+  let pose, state
+  function update() {
+    const id = el('action').value, t = +el('progress').value / 100
+    const action = actions.find(a => a.id === id)
+    pose = action ? actionPose(action,t) : {...REST_POSE}
+    if (id === 'plane' || id === 'coronal') Object.assign(pose,{shAbd:180*t,shHoriz:id==='plane'?35:0})
+    el('progress').disabled = id === 'rest'
+    el('progressText').value = Math.round(t*100)+'%'
+    el('gainText').value = el('gain').value+'%'
+    el('wingText').value = el('wing').value+'%'
+    el('measurement').value = ''
+    const nextPose = {...pose,rhythmWeight:+el('gain').value/100,wingStiffness:+el('wing').value/100}
+    const bounds = main.getBoundingClientRect()
+    renderer.setSize(bounds.width,bounds.height,false)
+    renderer.setScissorTest(true)
+    for (let i=0;i<models.length;i++) {
+      const model=models[i], p=i?nextPose:pose, {scene,key}=scenes[i]
+      const selected=el('muscle').value, layer=el('layer').value
+      model.body.traverse(obj=>{
+        if (!obj.isMesh) return
+        obj.visible=/^(clavicleL|scapulaL|humerusL|manubrium|sternum-body|xiphoid|rib-\d+L|costal-\d+L|[CT]\d+)$/.test(obj.name)
+        obj.material.wireframe=el('wire').checked
+      })
+      for (const m of model.MUSCLES) {
+        if (!(selected ? m.id===selected : layer==='all'?ids.includes(m.id):layer==='deep'&&deep.has(m.id))) continue
+        for (const part of m.parts) part.mesh.visible=part.s===1
+      }
+      if (i) {
+        envelope.visible=el('obstacles').checked
+        chest.visible=neck.visible=true
+        fieldMaterial.wireframe=true
+      }
+      model.applyPose(p)
+      model.skinAll({visibleOnly:true})
+      const k=i?solve(p):shoulderKinematics(p)
+      if(i) state=k
+      el(i?'candidate':'old').value='胸肱抬举 '+k.elevation.toFixed(1)+'° · 肩胛上回旋 '+k.upward.toFixed(1)+'° · 后倾 '+k.posteriorTilt.toFixed(1)+'°'
+      if (i && k.voluntaryFraction<1) el('candidate').value+=' · 骨面限位，锁肩调整量 '+Math.round(k.voluntaryFraction*100)+'%'
+      const box=panels[i].getBoundingClientRect()
+      renderer.setScissor(box.left-bounds.left,bounds.bottom-box.bottom,box.width,box.height)
+      renderer.setViewport(box.left-bounds.left,bounds.bottom-box.bottom,box.width,box.height)
+      target.set(.105,1.365,-.012).sub(model.piv.thorax).applyMatrix4(model.seg.thorax.matrixWorld)
+      const angle=+el('view').value*Math.PI/180
+      camera.aspect=box.width/box.height
+      camera.updateProjectionMatrix()
+      camera.position.copy(target).addScaledVector(offset.set(Math.sin(angle),.12,Math.cos(angle)),.95/Math.min(1,camera.aspect))
+      camera.lookAt(target)
+      key.position.copy(camera.position).add(offset.set(.3,1,.25))
+      renderer.render(scene,camera)
+    }
+    el('error').value=''
+    el('measure').disabled=false
+    document.documentElement.dataset.ready='true'
+  }
+  el('measure').onclick=()=>{
+    const mm=d=>(d*1000).toFixed(2)+' mm'
+    const r=probe(pose,state)
+    el('measurement').value='第 1–9 肋 / 肩胛骨最小采样间隙 '+mm(r.ribGap)+'　肱骨近端 / 肩胛骨 '+mm(r.humerusGap)
+      +'　下角 / 躯干网格 '+mm(r.torsoGap)+'　冈根 / 肋廓包络 '+mm(state.tsGap)+'　下角 / 肋廓包络 '+mm(state.aiGap)
+  }
+  document.querySelector('.controls').addEventListener('input',update)
+  new ResizeObserver(update).observe(main)
+  update()
+} catch(e) { el('error').value=String(e); throw e }
+</script>
+</html>

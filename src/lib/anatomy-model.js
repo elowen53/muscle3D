@@ -7,25 +7,29 @@ import { buildArmBones, CARPALS, ARM_INSERTIONS } from './arm-bones.js';
 import { createAxialSkeleton } from './axial-skeleton.js';
 import { buildHead, MASTOID_TIP } from './head-neck.js';
 import { buildPelvisBones, PELVIS, PELVIC_LANDMARKS, FEMUR_LANDMARKS, iliacPoint, hipRotation } from './pelvis.js';
-import { shoulderKinematics } from './shoulder-kinematics.js';
+import { createShoulderSolver } from './shoulder-ik.js';
 import { createShoulderLoftEngine, shoulderLoftIds } from './shoulder-loft.js';
+import { createScapularEngine, scapularMuscleIds } from './scapular-muscles.js';
 import { buildScapula, buildGlenoidLabrum, scapularPoint } from './scapula.js';
 import { cuffSheet } from './rotator-cuff.js';
 import { tensorFasciaeLatae } from './tensor-fasciae-latae.js';
 import { buildHandsAndFeet, TOE_JOINTS, FOREFOOT_SUPPORT } from './hands-feet.js';
 import { buildKneeBones, positionPatella, tibialGlide, KNEE, PATELLA, PATELLAR_APEX, TUBEROSITY, FIBULAR_HEAD } from './knee.js';
 
-export const POSE_KEYS=['shFlex','shAbd','shHoriz','shRot','elbow','shrug','trunk','hipFlex','hipAbd','knee','ankle','tiptoe','thighA','shinB','tilt'];
-export const REST_POSE=Object.freeze({...Object.fromEntries(POSE_KEYS.map(k=>[k,0])),shAbd:11});
+export const POSE_KEYS=['shFlex','shAbd','shHoriz','shRot','elbow','shrug','trunk','hipFlex','hipAbd','knee','ankle','tiptoe','thighA','shinB','tilt','rhythmWeight','wingStiffness'];
+export const REST_POSE=Object.freeze({...Object.fromEntries(POSE_KEYS.map(k=>[k,0])),shAbd:11,rhythmWeight:1,wingStiffness:1});
 /** Pose of an action at progress 0..1; the renderer and the geometry tests sample the same poses. */
 export function actionPose(action,progress){
   const from={...REST_POSE,...(action.from||{})},to={...REST_POSE,...action.to},pose={};
   for(const key of POSE_KEYS)pose[key]=from[key]+(to[key]-from[key])*progress;
+  if(from.girdleOffset||to.girdleOffset){
+    pose.girdleOffset=Array.from({length:5},(_,i)=>(from.girdleOffset?.[i]??0)*(1-progress)+(to.girdleOffset?.[i]??0)*progress);
+  }
   return pose;
 }
 
 /** Procedural skeleton, muscles, skinning and posing. Needs no renderer, so tests run the same code as the browser. */
-export function createAnatomyModel({ muscleSurface = {} } = {}) {
+export function createAnatomyModel({ muscleSurface = {}, solveShoulder = createShoulderSolver() } = {}) {
 const MUSCLES = muscleData.map(m => ({ ...m }));
 
 /* ---------- 骨架（骨段层级） ---------- */
@@ -55,7 +59,7 @@ for(const [S_,s] of [['L',1],['R',-1]]){
 }
 
 // All scapular landmarks share one rigid frame, including muscle attachments.
-let shoulderState=shoulderKinematics({});
+let shoulderState=solveShoulder({});
 
 // The clavicle is a rigid strut pivoting at SC, not a stretchable muscle tube.
 const clavicleRotation=new THREE.Quaternion(),clavicleOrigin=new THREE.Vector3(...CLAVICLE_SC);
@@ -63,7 +67,7 @@ const clavicleAttachment=(t,y=0,z=0)=>{const p=claviclePoint(t);return[p[0],p[1]
 
 const _loftVec=new THREE.Vector3();
 function staticLoftPose(pose){
-  const state=shoulderKinematics(pose);
+  const state=solveShoulder(pose);
   const armRot=new THREE.Quaternion().setFromEuler(
     new THREE.Euler(-rad(pose.shFlex||0),-rad(pose.shHoriz||0),rad(pose.shAbd||0),'YZX'),
   ).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),rad(pose.shRot||0)));
@@ -78,7 +82,7 @@ function staticLoftPose(pose){
   };
 }
 const loftEngine=createShoulderLoftEngine(staticLoftPose(REST_POSE));
-const shoulderLoftSet=new Set(shoulderLoftIds);
+const solidLoftSet=new Set([...shoulderLoftIds,...scapularMuscleIds]);
 
 /* ---------- 刚性底层部件（骨骼 / 筋膜色） ---------- */
 const sphereGeo=new THREE.SphereGeometry(1,28,18);
@@ -138,8 +142,12 @@ for(const {name,segment,geometry,cartilage,mid} of [...buildPelvisBones(),...bui
   }
 }
 
+const clavicleGeometry=buildClavicle(),scapulaGeometry=buildScapula();
+const scapularEngine=createScapularEngine({
+  body,seg,piv,scapula:scapulaGeometry,clavicle:clavicleGeometry,restState:solveShoulder(REST_POSE),
+});
 const { parts, makePart, skinAll: updateSkinning, setCol } = createAnatomySkinning({
-  body, seg, piv, depth, axial, pickables, loftEngine, clavicleRotation, clavicleOrigin,
+  body, seg, piv, depth, axial, pickables, loftEngine, scapularEngine, clavicleRotation, clavicleOrigin,
 });
 function skinAll(options){
   updateSkinning(shoulderState,options);
@@ -148,7 +156,7 @@ function skinAll(options){
 /* ---------- 蒙皮的底层：躯干、锁骨与膝韧带 ---------- */
 makePart({t:'torso',name:'abdominal-underlayer',y0:.825,y1:1.30,interiorCover:true,mid:true,stops:[[0,'T'],[1,'T']]},baseMat);
 makePart({t:'torso',name:'thoracic-underlayer',y0:1.30,y1:1.662,mid:true,stops:[[0,'T'],[1,'T']]},baseMat);
-makePart({t:'clavicle',name:'clavicle',bone:true,geometry:buildClavicle(),dyn:{ref:'thorax',clavicle:true}},boneMat);
+makePart({t:'clavicle',name:'clavicle',bone:true,geometry:clavicleGeometry,dyn:{ref:'thorax',clavicle:true}},boneMat);
 makePart({t:'manubrium',name:'manubrium',bone:true,mid:true,geometry:buildManubrium(),seg:'thorax'},boneMat);
 const ligamentMat=new THREE.MeshStandardMaterial({color:0xe0cda9,roughness:.75,side:THREE.DoubleSide});
 for(const [name,origin,insertion,from,w,d] of [
@@ -161,14 +169,15 @@ for(const [name,origin,insertion,from,w,d] of [
   pathStops:[[0,from],[1,'knee']],dyn:{ref:'root'}},ligamentMat);
 // Rigid scapula and fibrocartilaginous glenoid rim share exactly the same frame.
 const SCAP={ref:'thorax',scap:true};
-makePart({name:'scapula',bone:true,geometry:buildScapula(),dyn:SCAP},boneMat);
+makePart({name:'scapula',bone:true,geometry:scapulaGeometry,dyn:SCAP},boneMat);
 const labrumMat=new THREE.MeshStandardMaterial({color:0x8fb7ae,roughness:.72,side:THREE.DoubleSide});
 makePart({name:'glenoid-labrum',bone:true,geometry:buildGlenoidLabrum(),dyn:SCAP},labrumMat);
 
 /* ---------- 各肌肉的形状（左侧，自动镜像到右侧） ---------- */
 const sh=(O,I,T,o)=>({t:'s',O,I,T,...o}), tu=(P,w,d,o)=>({t:'t',P,w,d,...o,...(o?.pathStops?{dyn:{ref:'root',ins:'hip'}}:{})});
+const scapularParts=id=>scapularEngine.byMuscle.get(id).map(b=>({t:'scapular',name:b.key,dyn:{ref:'thorax',scapular:b.key}}));
 const TT=[[0,'T'],[1,'T']];
-const HEAD=.043,ARMD={ref:'thorax',ins:'uarm'},ARMB={...ARMD,ball:HEAD},CUFF={...ARMB,org:'scap'},ONSCAP={ref:'thorax',ins:'scap'},ARM={ax:[.2,0]},LEG={ax:[.095,0]};
+const HEAD=.043,ARMD={ref:'thorax',ins:'uarm'},ARMB={...ARMD,ball:HEAD},CUFF={...ARMB,org:'scap'},ARM={ax:[.2,0]},LEG={ax:[.095,0]};
 const QUAD={...LEG,pathExtensorWrap:{joint:'knee',parent:'hip',r:.040,femoralWrap:true},pathStops:[[0,'hip'],[.75,'hip'],[1,'patella']]};
 // Triceps tendon wraps the posterior distal humerus/trochlea (bone radius ≤ 15 mm plus tendon thickness).
 const TRI={...ARM,nv:24,pathExtensorWrap:{joint:'elbow',parent:'uarm',r:.022}};
@@ -176,24 +185,17 @@ const SHAPES={
  /* 胸大肌（锁骨部、胸肋部）：独立水密圆润封闭实心放样肌腹，浅深双层止点附于肱骨大结节嵴，锁骨胸肌沟自然相接 */
  pec_clav:[{t:'loft',name:'pectoralis-clavicular',dyn:{ref:'thorax',ins:'uarm',loft:'pec_clav'}}],
  pec_stern:[{t:'loft',name:'pectoralis-sternocostal',dyn:{ref:'thorax',ins:'uarm',loft:'pec_stern'}}],
- pec_minor:[sh([S(34,1.375,.002),S(38,1.335,.002),S(43,1.295,.002)],[[.163,1.458,.034],[.166,1.455,.036],[.169,1.452,.036]],.013,{stops:[[0,'thorax'],[.6,'thorax'],[1,'girdle']],t1:.15})],
- // Exposed inferior digitations on the rib cage. Their posterior continuation
- // beneath latissimus/scapula and the superior slips are not resolved here.
- serratus:[0,1,2,3].map(i=>{const y=1.337-i*.036,th=39+i*5;
-   return sh([S(th+10,y+.012,.002),S(th,y,.002),S(th+10,y-.012,.002)],
-     [S(105,y+.052),S(105,y+.040),S(105,y+.028)],.009,
-     {seg:'thorax',nu:8,nv:20,t0:.005,t1:.02});}),
+ /* 胸小肌、前锯肌：独立水密封闭实心肌束，贴合真实肋骨包络并汇聚至喙突与肩胛内侧缘肋面 */
+ pec_minor:scapularParts('pec_minor'),
+ serratus:scapularParts('serratus'),
  /* 三角肌（前、中、后三束）：独立水密圆润封闭实心放样肌腹，贴合锁骨外侧、肩峰与肩胛冈并汇于肱骨三角肌粗隆 */
  delt_ant:[{t:'loft',name:'deltoid-anterior',dyn:{ref:'thorax',ins:'uarm',loft:'delt_ant'}}],
  delt_mid:[{t:'loft',name:'deltoid-middle',dyn:{ref:'thorax',ins:'uarm',loft:'delt_mid'}}],
  delt_post:[{t:'loft',name:'deltoid-posterior',dyn:{ref:'thorax',ins:'uarm',loft:'delt_post'}}],
- trap:[sh([[.012,1.654,-.076],[.012,1.555,-.056],[.012,1.515,-.066]],[clavicleAttachment(.67,0,-.006),clavicleAttachment(.88,0,-.010),[.201,1.472,-.024]],.022,{M:[[.042,1.574,-.045],[.075,1.53,-.04],[.095,1.505,-.06]],dyn:{...ONSCAP,clavInsertions:2}}),
-   sh([S(178,1.505),S(178,1.46),S(178,1.415)],[[.201,1.472,-.024],scapularPoint(-.028,.015,-.028),scapularPoint(-.100,.009,-.008)],.018,{t0:.1,dyn:ONSCAP}),
-   sh([S(178,1.41),S(178,1.31),S(178,1.225)],[scapularPoint(-.100,.009,-.008),scapularPoint(-.112,.008,-.006),scapularPoint(-.119,.004,-.004)],.014,{dyn:ONSCAP,t0:.12})],
- /* 菱形肌：小菱形肌（C7–T1 → 肩胛冈根部）与大菱形肌（T2–T5 → 内侧缘至下角），纤维斜向外下，止点随肩胛骨滑动 */
- rhomboid:[sh([S(178,1.522,.012),S(178,1.502,.012)],[scapularPoint(-.116,.025,-.003),scapularPoint(-.120,.010,-.003)],.009,{dyn:ONSCAP,nu:4,nv:10,t0:.1,t1:.06,eu:[0,.7]}),
-   sh([S(178,1.497,.012),S(178,1.452,.012),S(178,1.405,.012)],[scapularPoint(-.119,.004,-.003),scapularPoint(-.113,-.055,-.003),scapularPoint(-.085,-.122,-.003)],.011,{dyn:ONSCAP,nu:8,nv:10,t0:.1,t1:.06,eu:[.7,0]})],
- levator:[tu([S(118,1.59,.003),S(142,1.535,.006),scapularPoint(-.115,.036,-.003)],.011,.008,{dyn:ONSCAP,tau:.5,t0:.05,t1:.12})],
+ /* 斜方肌、菱形肌、肩胛提肌：独立水密封闭实心肌束，起自颅骨/椎骨真实骨面并避让肩胛骨与深层肌 */
+ trap:scapularParts('trap'),
+ rhomboid:scapularParts('rhomboid'),
+ levator:scapularParts('levator'),
  /* 肩袖：起于肩胛骨（随肩胛骨滑动），肌腱包绕肱骨头，止于大、小结节 */
  supra:[cuffSheet('supra')],
  subscap:[cuffSheet('subscap')],
@@ -373,7 +375,7 @@ MUSCLES.forEach((m,idx)=>{
     // silhouettes. The shared color/normal maps retain the directional fibres.
     anisotropy:0,
     clearcoat:.12,clearcoatRoughness:.48,
-    side:shoulderLoftSet.has(m.id)?THREE.FrontSide:THREE.DoubleSide,
+    side:solidLoftSet.has(m.id)?THREE.FrontSide:THREE.DoubleSide,
   });
   m.base=C_NORMAL[idx%3];m.meshes=[];m.parts=[];
   (SHAPES[m.id]||[]).forEach(d=>makePart(d,m.mat,m));
@@ -383,6 +385,7 @@ MUSCLES.forEach((m,idx)=>{
 /* ---------- 姿态 ---------- */
 const Lt=.43,Ls=.42;
 const _eu=new THREE.Euler(0,0,0,'YZX'),_qh=new THREE.Quaternion(),_qg=new THREE.Quaternion();
+const girdlePivot=[.13,1.43,0],posedGirdlePivot=[0,0,0];
 function applyPose(p,side){
   const a=rad(p.thighA),b=rad(p.shinB),T=rad(p.tilt);
   let ry=0,rz=0;
@@ -397,12 +400,13 @@ function applyPose(p,side){
   ry+=closedGlide*Math.sin(b);rz-=closedGlide*Math.cos(b);
   seg.root.position.set(0,.08+Ls*Math.cos(b)+Lt*Math.cos(a)+.05*Math.cos(T)+ry, Ls*Math.sin(b)-Lt*Math.sin(a)+.05*Math.sin(T)+rz);
   seg.lumbar.rotation.x=seg.thorax.rotation.x=rad(p.trunk)*.5;
-  shoulderState=shoulderKinematics(p);
+  shoulderState=solveShoulder(p);
   clavicleRotation.copy(shoulderState.clavicleRotation);
+  const centre=shoulderState.point(girdlePivot,posedGirdlePivot);
   for(const [S,s] of [['L',1],['R',-1]]){
     const sh=seg['shoulder'+S];
     // GH is the residual rotation: requested elevation is never counted twice.
-    const q=shoulderState.rotation,g=seg['girdle'+S],centre=shoulderState.point([.13,1.43,0]);
+    const q=shoulderState.rotation,g=seg['girdle'+S];
     g.quaternion.set(q.x,s*q.y,s*q.z,q.w);
     g.position.set(s*centre[0],centre[1]-piv.thorax.y,centre[2]);
     _qg.copy(g.quaternion).invert();

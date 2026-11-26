@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import { buildSheet, buildTorso, buildTube, clamp, crs, crv, dot, liftOut, nrm, rad, sheetPoint, sm, surfaceBuffer, wrapPt } from './anatomy-surfaces.js';
 import { smoothMuscleSeam, updateDeformedNormals } from './muscle-surface.js';
 import { guideSupraspinatus } from './rotator-cuff.js';
+import { clearOverheadCuff } from './cuff-clearance.hot.js';
 import { armSwing } from './shoulder-kinematics.js';
 import { createWrapFrame } from './shoulder-loft.js';
 
-export function createAnatomySkinning({ body, seg, piv, depth, axial, pickables, loftEngine, clavicleRotation, clavicleOrigin }) {
+export function createAnatomySkinning({ body, seg, piv, depth, axial, pickables, loftEngine, scapularEngine, clavicleRotation, clavicleOrigin }) {
   /* ============================================================
      蒙皮部件：肌肉在解剖学站立位建模，每个顶点记录它跟随哪两个骨段、
      各占多少权重。关节转动时，跨关节的肌肉随起止点被拉长或缩短，
@@ -81,6 +82,8 @@ export function createAnatomySkinning({ body, seg, piv, depth, axial, pickables,
         if(d.pathExtensorWrap){add(d.pathExtensorWrap.joint);add(d.pathExtensorWrap.parent);add(d.pathExtensorWrap.ball?.origin);}
         if(d.pathFlexorBow)add(d.pathProximalFlexor?'elbow':'uarm');
         if(d.pathShoulderWrap){add('uarm');add('girdle');}
+      }else if(dy.scapular){
+        add('girdle');add('thorax');add('lumbar');
       }else{
         if(dy.ins!=='scap')add(dy.ins);
         if(dy.scap||dy.clavicle||dy.loft||dy.ins==='scap'||dy.org==='scap'||dy.clavOrigins||dy.clavInsertions)add('girdle');
@@ -93,7 +96,7 @@ export function createAnatomySkinning({ body, seg, piv, depth, axial, pickables,
     body.add(mesh);pickables.push(mesh);parts.push(P);
   }
   function makePart(d,mat,m){
-    const R=d.geometry||(d.t==='loft'?loftEngine.buildTopology(d.dyn.loft):d.t==='s'?buildSheet(d):d.t==='torso'?buildTorso(d):buildTube(d));
+    const R=d.geometry||(d.t==='loft'?loftEngine.buildTopology(d.dyn.loft):d.t==='scapular'?scapularEngine.buildTopology(d.dyn.scapular):d.t==='s'?buildSheet(d):d.t==='torso'?buildTorso(d):buildTube(d));
     for(const s of d.mid?[1]:[1,-1])inst(R,d,s,mat,m);
   }
 
@@ -380,6 +383,10 @@ export function createAnatomySkinning({ body, seg, piv, depth, axial, pickables,
       }
       return;
     }
+    if(dy.scapular){
+      scapularEngine.updateInto(dy.scapular,shoulderState,skinVersion,P.b,s);
+      return;
+    }
     if(dy.clavicle){
       const R=d.geometry;
       for(let i=0;i<P.n;i++){
@@ -413,6 +420,7 @@ export function createAnatomySkinning({ body, seg, piv, depth, axial, pickables,
     /* 肌束相对关节球所在的一侧：静止时的方位随骨干摆动一半 */
     if(ball)_q3.set(0,0,0,1).slerp(_q,.5);
     const sideOf=p=>{_p.set((p[0]-c0[0])*s,p[1]-c0[1],p[2]-c0[2]).applyQuaternion(_q3).normalize();return[_p.x*s,_p.y,_p.z];};
+    if(dy.fixedTendons&&ball)ball.lateralWrap=sm((swing-145)/25)*sm((-_q.x-.65)/.3);
     const fromScap=dy.org==='scap';   /* 起于肩胛骨的肌肉（肩袖、大圆肌）：起点随肩胛骨滑动 */
     let d2,a,b,thicknessU,insertionFade,naturalParam;
     if(d.t==='s'){
@@ -659,6 +667,9 @@ export function createAnatomySkinning({ body, seg, piv, depth, axial, pickables,
       if(P.m?.id==='supra'){
         const side=P.s>0?'L':'R';
         guideSupraspinatus(P,SQ['girdle'+side],shoulderState,seg['uarm'+side].rotation.y);
+        const arm='uarm'+side,blade='girdle'+side;
+        const weight=sm((shoulderState.elevation-135)/20)*sm((P.s*seg[arm].rotation.y-.6)/.5);
+        if(weight>0)clearOverheadCuff(P,SM[arm],inverseMatrices[arm],piv[arm],SM[blade],inverseMatrices[blade],piv[blade],weight);
       }
       P.geo.attributes.position.needsUpdate=true;updateDeformedNormals(P.geo);
       if(P.seam)smoothMuscleSeam(P.geo,P.seam,P.seamCount);

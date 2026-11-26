@@ -58,6 +58,7 @@ for(const mesh of shadowCasters){
   mesh.castShadow=false;mesh.add(proxy);
 }
 const cur={...REST};
+const girdleOffset=[0,0,0,0,0];
 
 
 
@@ -212,6 +213,16 @@ function frame(now){
     const previous=cur[key];
     cur[key]=previous+(target[key]-previous)*k;
     moved+=Math.abs(cur[key]-previous);
+  }
+  if(target.girdleOffset||cur.girdleOffset){
+    let active=false;
+    for(let i=0;i<girdleOffset.length;i++){
+      const prev=girdleOffset[i],next=target.girdleOffset?.[i]??0;
+      girdleOffset[i]=Math.abs(next-prev)<1e-8?next:prev+(next-prev)*k;
+      moved+=Math.abs(girdleOffset[i]-prev);
+      if(girdleOffset[i]!==0)active=true;
+    }
+    cur.girdleOffset=active?girdleOffset:undefined;
   }
   const poseSide=side||previousSide;
   applyPose(cur,poseSide);if(moved>0)renderDirty=true;

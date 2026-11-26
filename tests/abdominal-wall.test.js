@@ -5,7 +5,7 @@ import { createAnatomyModel, REST_POSE, actionPose } from '../src/lib/anatomy-mo
 import { ACTIONS } from '../src/data/anatomy.js'
 
 const model = createAnatomyModel()
-const abdomen = model.parts.filter(p => ['rectus', 'oblique', 'serratus'].includes(p.m?.id))
+const abdomen = model.parts.filter(p => ['rectus', 'oblique'].includes(p.m?.id))
 function pose(p, side) {
   model.applyPose(p, side)
   model.skinAll()

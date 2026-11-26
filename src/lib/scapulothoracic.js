@@ -41,7 +41,7 @@ function sampleRib(number) {
   return profile
 }
 
-function ribEnvelopeOffset({ x, y, z }) {
+export function ribEnvelopeOffset({ x, y, z }) {
   ribProfiles ??= Array.from({ length: 10 }, (_, i) => sampleRib(i + 1))
   const angle = Math.atan2(z, x) * 180 / Math.PI
   const column = (Math.max(firstAngle, Math.min(lastAngle, angle)) - firstAngle) / angleStep
@@ -70,9 +70,8 @@ const inferior = new Vector3(...fossaPoint(-.082, -.117, true)).sub(acRest)
 const medial = new Vector3(...fossaPoint(-.114, .008, true)).sub(acRest)
 const _costalProbe = new Vector3()
 
-export function scapulothoracicGaps(rotation, ac) {
-  return [
-    ribEnvelopeOffset(_costalProbe.copy(inferior).applyQuaternion(rotation).add(ac)),
-    ribEnvelopeOffset(_costalProbe.copy(medial).applyQuaternion(rotation).add(ac)),
-  ]
+export function scapulothoracicGaps(rotation, ac, out = []) {
+  out[0] = ribEnvelopeOffset(_costalProbe.copy(inferior).applyQuaternion(rotation).add(ac))
+  out[1] = ribEnvelopeOffset(_costalProbe.copy(medial).applyQuaternion(rotation).add(ac))
+  return out
 }

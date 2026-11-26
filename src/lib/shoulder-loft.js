@@ -678,6 +678,11 @@ export function fillShoulderLoft(id, design, pose, frame, neutralLengths, outPos
 
 export const shoulderLoftIds = Object.keys(designs)
 
+// Immutable topology shared by the shoulder and periscapular solid lofts.
+export const shoulderLoftTopology = Object.freeze({
+  indices: sharedIndices, uv: sharedUV, tendon: sharedTend, v: sharedV, sideVertexCount, totalVertexCount,
+})
+
 export function createShoulderLoftEngine(neutralPose) {
   const neutralFrame = createWrapFrame(neutralPose)
   const restLengths = {}
