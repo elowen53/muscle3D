@@ -9,6 +9,13 @@ async function lint(code, filePath) {
   return result.messages.map(({ ruleId }) => ruleId)
 }
 
+test('lint allows 800 lines and rejects 801, counting comments and blanks', async () => {
+  const file = 'src/lib/example.js'
+  const atLimit = '// Comment line\n'.repeat(799) + '\n'
+  assert.deepEqual(await lint(atLimit, file), [])
+  assert.deepEqual(await lint(atLimit + 'export const value = 1\n', file), ['max-lines'])
+})
+
 test('lint rejects the shoulder projection removed in 3b130c7', async () => {
   const file = 'src/lib/anatomy-model.js'
   assert.deepEqual(await lint(`

@@ -43,6 +43,7 @@
 | 项目规则 | 检查入口 |
 | --- | --- |
 | JavaScript 变量、严格相等和 React Hooks | `eslint.config.js` 启用 ESLint 推荐规则、`eqeqeq` 与 React Hooks 推荐规则。仅占位参数使用下划线前缀。 |
+| 单个 JS/JSX 文件最多 800 行 | ESLint 的 `max-lines` 将超限视为错误，空行和纯注释行也计入。超限时按职责拆分模块。 |
 | 肩、髋等关节的四元数投影 | `anatomy/no-y-axis-quaternion-projection` 检查直接构造四元数或调用 `.set(0, q.y, 0, q.w)` 的写法。肩关节使用 `src/lib/shoulder-kinematics.js` 的 `armSwing`。 |
 | 实心网格的外向绕序 | `anatomy/no-double-sided-model-material` 拦截 `src/lib/` 中新增的 Three.js `DoubleSide` 用法。几何测试验证胸大肌、三角肌等目标的有向体积、封闭性和绕序。 |
 | 动画热路径的显式 Three.js 分配 | `anatomy/no-frame-allocations` 检查 `eslint.config.js` 所列函数和 `src/lib/**/*.hot.js` 中函数体的 `new Vector3`、`new CatmullRomCurve3`、`new BufferGeometry`。新增热路径时使用 `.hot.js` 或登记已有模块中的入口与被调用的热函数。静态检查覆盖直接构造，逐帧分配仍由性能验证补充。 |

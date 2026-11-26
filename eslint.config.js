@@ -5,7 +5,9 @@ import globals from 'globals'
 import anatomy from './scripts/eslint/anatomy-rules.js'
 
 const hotFunctions = {
-  'src/lib/anatomy-model.js': ['applyPose', 'skinAll', 'skinRigid', 'mirrorShape', 'rebuild', 'buildTube'],
+  'src/lib/anatomy-model.js': ['applyPose'],
+  'src/lib/anatomy-skinning.js': ['skinAll', 'skinRigid', 'mirrorShape', 'rebuild'],
+  'src/lib/anatomy-surfaces.js': ['buildTube'],
   'src/lib/atlas-scene.js': ['frame', 'updCam'],
   'src/lib/muscle-surface.js': ['updateDeformedNormals', 'smoothMuscleSeam'],
   'src/lib/shoulder-loft.js': [
@@ -22,6 +24,7 @@ export default defineConfig(
     linterOptions: { noInlineConfig: true },
     rules: {
       eqeqeq: 'error',
+      'max-lines': ['error', 800],
       'no-unused-vars': ['error', {
         args: 'all', argsIgnorePattern: '^_', caughtErrors: 'all', reportUsedIgnorePattern: true,
       }],

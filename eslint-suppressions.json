@@ -7,9 +7,16 @@
   "src/lib/anatomy-model.js": {
     "anatomy/no-double-sided-model-material": {
       "count": 5
-    },
+    }
+  },
+  "src/lib/anatomy-skinning.js": {
     "anatomy/no-frame-allocations": {
-      "count": 26
+      "count": 23
+    }
+  },
+  "src/lib/anatomy-surfaces.js": {
+    "anatomy/no-frame-allocations": {
+      "count": 3
     }
   }
 }
