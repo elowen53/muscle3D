@@ -15,9 +15,10 @@ function shaft(sections, x, y, z) {
   let i = 0
   while (i < sections.length - 2 && y > sections[i + 1][0]) i++
   const a = sections[i], b = sections[i + 1], u = clamp((y - a[0]) / (b[0] - a[0]))
-  const t = u * u * (3 - 2 * u), at = k => a[k] + (b[k] - a[k]) * t
-  const rx = at(3), rz = at(4)
-  const radial = (Math.hypot((x - at(1)) / rx, (z - at(2)) / rz) - 1) * Math.min(rx, rz)
+  const t = u * u * (3 - 2 * u)
+  const cx = a[1] + (b[1] - a[1]) * t, cz = a[2] + (b[2] - a[2]) * t
+  const rx = a[3] + (b[3] - a[3]) * t, rz = a[4] + (b[4] - a[4]) * t
+  const radial = (Math.hypot((x - cx) / rx, (z - cz) / rz) - 1) * Math.min(rx, rz)
   return Math.max(radial, sections[0][0] - y, y - sections.at(-1)[0])
 }
 const HUMERAL_SHAFT = [
@@ -41,30 +42,38 @@ export const ARM_INSERTIONS = Object.freeze({
   triceps: Object.freeze([.191,1.144,-.027]),
 })
 
+const HUMERAL_LANDMARKS = [
+  [.200,1.430,0,.023,.022,.0215],
+  [.221,1.423,-.003,.012,.017,.013],
+  [.211,1.416,.014,.010,.012,.008],
+  [.212,1.290,.001,.0045,.024,.008], // deltoid tuberosity
+  [.174,1.141,-.001,.009,.009,.010], // medial epicondyle
+  [.227,1.140,-.001,.007,.008,.009], // lateral epicondyle
+  [.219,1.130,.002,.012,.012,.012], // capitulum
+]
+const HUMERAL_FOSSAE = [
+  [.221,1.414,.018,.004,.024,.006],
+  [.191,1.153,-.021,.017,.020,.015],
+  [.191,1.153,.012,.014,.016,.017],
+  [.218,1.153,.013,.012,.014,.016],
+]
+
+// Avoid constructing landmark arrays or spreading argument lists on each cuff contact.
+function boneEllipsoid(e, x, y, z) {
+  return ellipsoid(x, y, z, e[0], e[1], e[2], e[3], e[4], e[5])
+}
+
 export function armBoneField(name, x, y, z) {
   if (name === 'humerus') {
     let d = shaft(HUMERAL_SHAFT, x, y, z)
     // Medially offset head, surgical neck, lateral greater/anterior lesser tubercles.
-    for (const e of [
-      [.200,1.430,0,.023,.022,.0215],
-      [.221,1.423,-.003,.012,.017,.013],
-      [.211,1.416,.014,.010,.012,.008],
-      [.212,1.290,.001,.0045,.024,.008], // deltoid tuberosity
-      [.174,1.141,-.001,.009,.009,.010], // medial epicondyle
-      [.227,1.140,-.001,.007,.008,.009], // lateral epicondyle
-      [.219,1.130,.002,.012,.012,.012], // capitulum
-    ]) d = blend(d, ellipsoid(x, y, z, ...e))
+    for (const e of HUMERAL_LANDMARKS) d = blend(d, boneEllipsoid(e, x, y, z))
     // Pulley-shaped trochlea, centred on the existing flexion axis.
     const u = clamp((x - .180) / .023), radius = .0115 + .0035 * Math.pow(2 * u - 1, 2)
     const trochlea = Math.max(Math.hypot(y - 1.13, z) - radius, .180 - x, x - .203)
     d = blend(d, trochlea, .002)
     // Intertubercular groove and posterior/anterior fossae remain depressions.
-    for (const e of [
-      [.221,1.414,.018,.004,.024,.006],
-      [.191,1.153,-.021,.017,.020,.015],
-      [.191,1.153,.012,.014,.016,.017],
-      [.218,1.153,.013,.012,.014,.016],
-    ]) d = Math.max(d, -ellipsoid(x, y, z, ...e))
+    for (const e of HUMERAL_FOSSAE) d = Math.max(d, -boneEllipsoid(e, x, y, z))
     return d
   }
   if (name === 'radius') {

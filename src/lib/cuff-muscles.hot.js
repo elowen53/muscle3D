@@ -1,9 +1,9 @@
+import { sampleSdf, clearRoundedCuff } from './cuff-contact.hot.js'
 import { Matrix4, Quaternion, Vector3 } from 'three'
 import { armBoneField } from './arm-bones.js'
 import { scapulaField } from './scapula.js'
 import { armSwing } from './shoulder-kinematics.js'
 import { LOFT_ROWS as rows, LOFT_TURNS as turns, shoulderLoftTopology } from './shoulder-loft.js'
-import { smoothMuscleSeam, updateDeformedNormals } from './muscle-surface.js'
 
 export const fibreCount = 7
 const count = rows + 1, middle = (fibreCount - 1) / 2, stride = turns + 1, halfTurns = turns / 2
@@ -44,21 +44,6 @@ const tVals = new Float64Array(fibreCount)
 const nVals = new Float64Array(fibreCount)
 
 // Fast O(1) trilinear lookup and gradient on precomputed 3D bone SDF tables.
-function sampleSdf(sdf, x, y, z) {
-  const fx = (x - sdf.x0) / sdf.step, fy = (y - sdf.y0) / sdf.step, fz = (z - sdf.z0) / sdf.step
-  const ix = Math.floor(fx), iy = Math.floor(fy), iz = Math.floor(fz)
-  if (ix < 0 || iy < 0 || iz < 0 || ix >= sdf.nx - 1 || iy >= sdf.ny - 1 || iz >= sdf.nz - 1) return .06
-  const tx = fx - ix, ty = fy - iy, tz = fz - iz
-  const sy = sdf.nx, sz = sdf.nx * sdf.ny, d = sdf.data
-  const base = iz * sz + iy * sy + ix
-  const c00 = d[base] + tx * (d[base + 1] - d[base])
-  const c10 = d[base + sy] + tx * (d[base + sy + 1] - d[base + sy])
-  const c01 = d[base + sz] + tx * (d[base + sz + 1] - d[base + sz])
-  const c11 = d[base + sz + sy] + tx * (d[base + sz + sy + 1] - d[base + sz + sy])
-  const c0 = c00 + ty * (c10 - c00), c1 = c01 + ty * (c11 - c01)
-  return c0 + tz * (c1 - c0)
-}
-
 function sampleSdfGrad(sdf, x, y, z, out) {
   const h = sdf.step * .5
   out.set(
@@ -237,8 +222,8 @@ function routeSheet(d, relative, tables) {
         // Supraspinatus turns around the suprascapular/subacromial pulley (r=15..23):
         // gently restore toward its anatomical fossa-exit curve so Laplacian smoothing
         // never pulls it backward into the scapular spine root or launches it above the fossa.
-        if (d.mid === 'supra' && r <= 24) {
-          const pulley = .58 * (1 - smooth((r - relRow) / 10))
+        if ((d.mid === 'supra' || d.mid === 'subscap') && r < rows - 3) {
+          const pulley = .65 * (1 - smooth((r - relRow - 5) / 11))
           const restP = fibre.path[r]
           px += (restP.x - px) * pulley
           py += (restP.y - py) * pulley
@@ -375,7 +360,7 @@ function buildFrames(d, lambda, calibrate) {
   endSpan.addScaledVector(tangent, -endSpan.dot(tangent)).normalize()
   normal.crossVectors(width, endSpan)
   const rawTwist = Math.atan2(normal.dot(tangent), clamp(width.dot(endSpan), -1, 1))
-  const totalTwist = d.fusiform ? clamp(rawTwist, -1.35, 1.35) : clamp(rawTwist, -1.75, 1.75)
+  const totalTwist = d.fusiform ? clamp(rawTwist, -1.35, 1.35) : rawTwist
   for (let r = relRow + 1; r <= rows; r++) {
     const k = 3 * r
     const frac = smooth((r - relRow) / (rows - relRow))
@@ -438,7 +423,7 @@ function regularizeFreeSpan(d, lambda, smoothAlong = true) {
       tVals[f] = (dx * tx + dy * ty + dz * tz) * shearDamp
       const alongB = dx * bx + dy * by + dz * bz
       const alongN = dx * nx + dy * ny + dz * nz
-      nVals[f] = d.fusiform ? alongN * (1 - .75 * blend) : alongN
+      nVals[f] = alongN * (1 - (d.fusiform ? .75 : .64) * blend)
       const frac = (f / (fibreCount - 1) - .5) * 2
       const targetB = frac * Math.min(halfSpan, maxHalf)
       if (d.fusiform) {
@@ -665,7 +650,43 @@ function refineEnvelope(d, lambda, relative, tables) {
   }
 }
 
-export function buildCuffPositions(d, relative, tables, calibrate) {
+// Fair the longitudinal free fibres while preserving their endpoints and the fixed origin bed.
+function fairFreeFibres(d, passes) {
+  const first=d.releaseRow-2
+  for(let pass=0;pass<passes;pass++) for(const f of d.fibres) {
+    const live=f.live
+    for(let r=first;r<rows;r++) {
+      const k=3*r, a=live[r-1], b=live[r], c=live[r+1]
+      const w=.30*smooth((r-first+1)/4)
+      sheetBuf[k]=b.x+w*(a.x+c.x-2*b.x)
+      sheetBuf[k+1]=b.y+w*(a.y+c.y-2*b.y)
+      sheetBuf[k+2]=b.z+w*(a.z+c.z-2*b.z)
+    }
+    for(let r=first;r<rows;r++) live[r].set(sheetBuf[3*r],sheetBuf[3*r+1],sheetBuf[3*r+2])
+  }
+}
+
+// The relaxed free fibres can leave the pre-contact section plane. Use their
+// final ordered transverse span to orient the rounded section at the bone.
+function alignFinalNormals(d) {
+  const line = d.fibres[middle].live
+  for (let r = 0; r <= rows; r++) {
+    tangent.subVectors(line[Math.min(rows, r+1)], line[Math.max(0, r-1)]).normalize()
+    span.subVectors(d.fibres[fibreCount-1].live[r], d.fibres[0].live[r])
+    normal.crossVectors(tangent, span).normalize()
+    const k = 3*r
+    ringNTmp[k] = normal.x; ringNTmp[k+1] = normal.y; ringNTmp[k+2] = normal.z
+  }
+  for (let r = 0; r <= rows; r++) {
+    const k = 3*r, prev = Math.max(0,k-3), next = Math.min(3*rows,k+3)
+    normal.set(2*ringNTmp[k]+ringNTmp[prev]+ringNTmp[next],
+      2*ringNTmp[k+1]+ringNTmp[prev+1]+ringNTmp[next+1],
+      2*ringNTmp[k+2]+ringNTmp[prev+2]+ringNTmp[next+2]).normalize()
+    ringNBuf[k]=normal.x;ringNBuf[k+1]=normal.y;ringNBuf[k+2]=normal.z
+  }
+}
+
+export function buildCuffPositions(d, relative, tables, pos, calibrate = false) {
   inverse.copy(relative).invert()
   rot.setFromRotationMatrix(relative)
   invRot.copy(rot).invert()
@@ -683,9 +704,30 @@ export function buildCuffPositions(d, relative, tables, calibrate) {
   buildFrames(d, lambda, calibrate)
   regularizeFreeSpan(d, lambda, true)
   refineEnvelope(d, lambda, relative, tables)
+  if (!d.fusiform) {
+    if (d.mid === 'supra') {
+      // As the tubercle turns medial, approach it around the anterior lip of
+      // the glenoid rather than routing the tendon through the socket.
+      const medial = smooth((.193-line[rows].x)/.018)
+      const anterior = smooth((line[rows].z+.003)/.011)
+      const posterior = smooth((.212-line[rows].x)/.020)*smooth((-line[rows].z-.006)/.013)
+      for (let r=relRow+1;r<rows;r++) {
+        const window = Math.sin(Math.PI*smooth((r-23)/(rows-23)))
+        const a=line[r-1], b=line[r+1]
+        tangent.subVectors(b,a).normalize()
+        pref.set(0,0,1).addScaledVector(tangent,-tangent.z).normalize()
+        for(const f of d.fibres) f.live[r].addScaledVector(pref,(.011*medial*anterior-.012*posterior)*window)
+      }
+    }
+    fairFreeFibres(d, 8)
+    buildFrames(d, lambda, false)
+    refineEnvelope(d, lambda, relative, tables)
+    fairFreeFibres(d, 5)
+    alignFinalNormals(d)
+    clearRoundedCuff(d, ringNBuf, thickBuf, tables, inverse, relative)
+  }
 
   // Direct scalar typed-array loft writes (zero polymorphic Vector3.toArray overhead).
-  const pos = d.geo.attributes.position.array
   for (let r = 0; r <= rows; r++) {
     const rk = 3 * r, idx = r * stride
     const nx = ringNBuf[rk], ny = ringNBuf[rk + 1], nz = ringNBuf[rk + 2]
@@ -712,7 +754,4 @@ export function buildCuffPositions(d, relative, tables, calibrate) {
     const first = 3 * end * rows * stride
     pos.copyWithin(3 * (sideVertexCount + end * turns), first, first + 3 * turns)
   }
-  d.geo.attributes.position.needsUpdate = true
-  updateDeformedNormals(d.geo)
-  smoothMuscleSeam(d.geo, turns, sideVertexCount)
 }

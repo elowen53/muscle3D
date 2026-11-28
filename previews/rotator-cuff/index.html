@@ -29,7 +29,7 @@ footer{font-size:13px;color:#d4dcd5;justify-content:space-between}.legend{displa
 <label><input id="hideBone" type="checkbox">隐藏肩胛骨和肱骨</label>
 <label><input id="wire" type="checkbox">肌束线框</label>
 </div></header>
-<main><section><h2>主库肌群</h2></section><section><h2>候选实心肌束</h2></section><output id="error">正在构建骨骼和肌束…</output></main>
+<main><section><h2>主库蒙皮</h2></section><section><h2>独立预览</h2></section><output id="error">正在构建骨骼和肌束…</output></main>
 <footer><div class="legend" id="legend"></div><span id="hint">左键拖动旋转 · 滚轮缩放 · 右键/Shift拖动平移 · <span id="perf"></span></span></footer>
 <script type="module">
 import * as THREE from 'three'
@@ -101,7 +101,7 @@ try{
       const t0=performance.now()
       candidate.update()
       lastUpdateMs=performance.now()-t0
-      el('perf').textContent=`候选肌束更新 ${lastUpdateMs.toFixed(1)} ms`
+      el('perf').textContent=`预览肌束更新 ${lastUpdateMs.toFixed(1)} ms`
       cachedPose=id+'/'+t
     }
     for(const d of candidate.bundles){d.mesh.visible=show(d.mid);d.mesh.material.wireframe=wire}

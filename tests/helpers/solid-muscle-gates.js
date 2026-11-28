@@ -36,12 +36,16 @@ export function assertClosedPositiveSolid(part, label, minVolume = 1e-5) {
   return volume
 }
 
-/** Fast signed-volume check for dense pose sweeps when topology is fixed. */
-export function assertPositiveSolidVolume(part, label, minVolume = 1e-5) {
+/** Check the deformed mesh without rebuilding the fixed topology's edge map. */
+export function assertPositiveSolidVolume(part, label, minVolume = 1e-5, checkFaces = false) {
   const idx = part.geo.index.array
   let volume = 0
   for (let i = 0; i < idx.length; i += 3) {
     vertexPoint(part, idx[i], _a); vertexPoint(part, idx[i + 1], _b); vertexPoint(part, idx[i + 2], _c)
+    if (checkFaces) {
+      _ab.subVectors(_b, _a); _ac.subVectors(_c, _a)
+      if (_ab.cross(_ac).lengthSq() <= 1e-24) assert.fail(`${label}: degenerate triangle at ${i / 3}`)
+    }
     volume += _a.dot(_b.cross(_c)) / 6
   }
   assert.ok(volume > minVolume, `${label}: non-positive signed volume ${volume}`)

@@ -10,8 +10,8 @@ import { buildPelvisBones, PELVIS, PELVIC_LANDMARKS, FEMUR_LANDMARKS, iliacPoint
 import { createShoulderSolver } from './shoulder-ik.js';
 import { createShoulderLoftEngine, shoulderLoftIds } from './shoulder-loft.js';
 import { createScapularEngine, scapularMuscleIds } from './scapular-muscles.js';
-import { buildScapula, buildGlenoidLabrum, scapularPoint } from './scapula.js';
-import { cuffSheet } from './rotator-cuff.js';
+import { buildScapula, buildGlenoidLabrum } from './scapula.js';
+import { createCuffEngine, cuffIds } from './cuff-muscles.js';
 import { tensorFasciaeLatae } from './tensor-fasciae-latae.js';
 import { buildHandsAndFeet, TOE_JOINTS, FOREFOOT_SUPPORT } from './hands-feet.js';
 import { buildKneeBones, positionPatella, tibialGlide, KNEE, PATELLA, PATELLAR_APEX, TUBEROSITY, FIBULAR_HEAD } from './knee.js';
@@ -81,8 +81,14 @@ function staticLoftPose(pose){
     armPoint:p=>_loftVec.copy(p).sub(piv.uarmL).applyQuaternion(armRot).add(headNow),
   };
 }
-const loftEngine=createShoulderLoftEngine(staticLoftPose(REST_POSE));
-const solidLoftSet=new Set([...shoulderLoftIds,...scapularMuscleIds]);
+const neutralLoft=staticLoftPose(REST_POSE);
+const loftEngine=createShoulderLoftEngine(neutralLoft);
+// The GH rotation pivots about the atlas humeral head in blade coordinates.
+const restGH=solveShoulder(REST_POSE).rotation.clone().invert().multiply(neutralLoft.armRotation);
+const head=piv.uarmL,restRelative=new THREE.Matrix4().makeRotationFromQuaternion(restGH);
+restRelative.setPosition(head.clone().sub(head.clone().applyQuaternion(restGH)));
+const cuffEngine=createCuffEngine(restRelative);
+const solidLoftSet=new Set([...shoulderLoftIds,...scapularMuscleIds,...cuffIds]);
 
 /* ---------- 刚性底层部件（骨骼 / 筋膜色） ---------- */
 const sphereGeo=new THREE.SphereGeometry(1,28,18);
@@ -147,7 +153,7 @@ const scapularEngine=createScapularEngine({
   body,seg,piv,scapula:scapulaGeometry,clavicle:clavicleGeometry,restState:solveShoulder(REST_POSE),
 });
 const { parts, makePart, skinAll: updateSkinning, setCol } = createAnatomySkinning({
-  body, seg, piv, depth, axial, pickables, loftEngine, scapularEngine, clavicleRotation, clavicleOrigin,
+  body, seg, piv, depth, axial, pickables, loftEngine, scapularEngine, cuffEngine, clavicleRotation, clavicleOrigin,
 });
 function skinAll(options){
   updateSkinning(shoulderState,options);
@@ -177,11 +183,12 @@ makePart({name:'glenoid-labrum',bone:true,geometry:buildGlenoidLabrum(),dyn:SCAP
 const sh=(O,I,T,o)=>({t:'s',O,I,T,...o}), tu=(P,w,d,o)=>({t:'t',P,w,d,...o,...(o?.pathStops?{dyn:{ref:'root',ins:'hip'}}:{})});
 const scapularParts=id=>scapularEngine.byMuscle.get(id).map(b=>({t:'scapular',name:b.key,dyn:{ref:'thorax',scapular:b.key}}));
 const TT=[[0,'T'],[1,'T']];
-const HEAD=.043,ARMD={ref:'thorax',ins:'uarm'},ARMB={...ARMD,ball:HEAD},CUFF={...ARMB,org:'scap'},ARM={ax:[.2,0]},LEG={ax:[.095,0]};
+const HEAD=.043,ARM={ax:[.2,0]},LEG={ax:[.095,0]};
 const QUAD={...LEG,pathExtensorWrap:{joint:'knee',parent:'hip',r:.040,femoralWrap:true},pathStops:[[0,'hip'],[.75,'hip'],[1,'patella']]};
 // Triceps tendon wraps the posterior distal humerus/trochlea (bone radius ≤ 15 mm plus tendon thickness).
 const TRI={...ARM,nv:24,pathExtensorWrap:{joint:'elbow',parent:'uarm',r:.022}};
 const SHAPES={
+ ...Object.fromEntries(cuffIds.map(id=>[id,[{t:'cuff',name:id,dyn:{ref:'girdle',ins:'uarm',cuff:id}}]])),
  /* 胸大肌（锁骨部、胸肋部）：独立水密圆润封闭实心放样肌腹，浅深双层止点附于肱骨大结节嵴，锁骨胸肌沟自然相接 */
  pec_clav:[{t:'loft',name:'pectoralis-clavicular',dyn:{ref:'thorax',ins:'uarm',loft:'pec_clav'}}],
  pec_stern:[{t:'loft',name:'pectoralis-sternocostal',dyn:{ref:'thorax',ins:'uarm',loft:'pec_stern'}}],
@@ -197,15 +204,10 @@ const SHAPES={
  rhomboid:scapularParts('rhomboid'),
  levator:scapularParts('levator'),
  /* 肩袖：起于肩胛骨（随肩胛骨滑动），肌腱包绕肱骨头，止于大、小结节 */
- supra:[cuffSheet('supra')],
- subscap:[cuffSheet('subscap')],
  // Translate the belly guide with the endpoint midpoint and let its offset
  // follow a small part of humeral swing so the sheet clears the head in flexion.
  lat:[sh([S(177,1.3),S(177,1.17),S(174,1.04),S(152,.995),S(122,1)],[[.176,1.365,.012],[.177,1.355,.014],[.178,1.345,.016],[.179,1.335,.018],[.18,1.325,.02]],.024,
    {M:[S(128,1.335,.006),S(122,1.275,.01),S(116,1.21,.01),S(116,1.15,.008),S(114,1.09,.006)],dyn:{ref:'thorax',ins:'uarm',st:TT,ball:HEAD+.003,stableSide:true,md:true,m:.15,fixedTendons:true},nu:14,nv:36,t0:.22,t1:.1})],
- teres:[tu([scapularPoint(-.080,-.119,-.004),[.165,1.358,-.044],[.184,1.37,.008]],.027,.021,{dyn:CUFF,t0:.05,t1:.2,ax:[.1,0]})],
- infra:[cuffSheet('infra')],
- teres_minor:[tu([scapularPoint(-.040,-.073,-.004),[.165,1.402,-.056],[.21,1.428,-.036]],.015,.012,{dyn:CUFF,ax:[.1,0],t1:.22})],
  /* 竖脊肌三柱：棘肌（贴棘突）、最长肌（中间、最粗）、髂肋肌（外侧，向上逐节止于肋角） */
  erector:[tu([S(176,1.1,.003),S(176,1.24,.006),S(176,1.38,.006),S(176,1.475,.002)],.011,.009,{stops:TT,t0:.1,t1:.1,tau:.4,nv:22}),
    tu([S(173,.975,.004),S(171,1.08,.01),S(170,1.21,.01),S(169,1.35,.007),S(170,1.47,.003),S(166,1.545,.002)],.021,.016,{stops:TT,t0:.08,t1:.14,tau:.4,g:.7,nv:32}),

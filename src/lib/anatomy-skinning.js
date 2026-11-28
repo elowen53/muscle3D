@@ -1,12 +1,10 @@
 import * as THREE from 'three';
 import { buildSheet, buildTorso, buildTube, clamp, crs, crv, dot, liftOut, nrm, rad, sheetPoint, sm, surfaceBuffer, wrapPt } from './anatomy-surfaces.js';
 import { smoothMuscleSeam, updateDeformedNormals } from './muscle-surface.js';
-import { guideSupraspinatus } from './rotator-cuff.js';
-import { clearOverheadCuff } from './cuff-clearance.hot.js';
 import { armSwing } from './shoulder-kinematics.js';
 import { createWrapFrame } from './shoulder-loft.js';
 
-export function createAnatomySkinning({ body, seg, piv, depth, axial, pickables, loftEngine, scapularEngine, clavicleRotation, clavicleOrigin }) {
+export function createAnatomySkinning({ body, seg, piv, depth, axial, pickables, loftEngine, scapularEngine, cuffEngine, clavicleRotation, clavicleOrigin }) {
   /* ============================================================
      蒙皮部件：肌肉在解剖学站立位建模，每个顶点记录它跟随哪两个骨段、
      各占多少权重。关节转动时，跨关节的肌肉随起止点被拉长或缩短，
@@ -96,7 +94,7 @@ export function createAnatomySkinning({ body, seg, piv, depth, axial, pickables,
     body.add(mesh);pickables.push(mesh);parts.push(P);
   }
   function makePart(d,mat,m){
-    const R=d.geometry||(d.t==='loft'?loftEngine.buildTopology(d.dyn.loft):d.t==='scapular'?scapularEngine.buildTopology(d.dyn.scapular):d.t==='s'?buildSheet(d):d.t==='torso'?buildTorso(d):buildTube(d));
+    const R=d.geometry||(d.t==='cuff'?cuffEngine.buildTopology(d.dyn.cuff):d.t==='loft'?loftEngine.buildTopology(d.dyn.loft):d.t==='scapular'?scapularEngine.buildTopology(d.dyn.scapular):d.t==='s'?buildSheet(d):d.t==='torso'?buildTorso(d):buildTube(d));
     for(const s of d.mid?[1]:[1,-1])inst(R,d,s,mat,m);
   }
 
@@ -249,6 +247,17 @@ export function createAnatomySkinning({ body, seg, piv, depth, axial, pickables,
   const _m=new THREE.Matrix4(),_q=new THREE.Quaternion(),_q2=new THREE.Quaternion(),_q3=new THREE.Quaternion(),_p=new THREE.Vector3();
   function rebuild(P,shoulderState){
     const d=P.d,dy=d.dyn,s=P.s,sd=x=>(x==='root'||x==='lumbar'||x==='thorax')?x:x+(s>0?'L':'R');
+    if(dy.cuff){
+      // Convert arm-to-blade pivot coordinates to atlas coordinates for the left-frame solver.
+      const arm=sd('uarm'),blade=P.shapeRef;
+      _m.makeTranslation(-piv[arm].x,-piv[arm].y,-piv[arm].z).premultiply(P.shapeSources[0].matrix);
+      const e=_m.elements;
+      e[12]+=piv[blade].x;e[13]+=piv[blade].y;e[14]+=piv[blade].z;
+      if(s<0){e[1]*=-1;e[2]*=-1;e[4]*=-1;e[8]*=-1;e[12]*=-1;}
+      cuffEngine.updateInto(dy.cuff,_m,P.b);
+      if(s<0)for(let j=0;j<P.b.length;j+=3)P.b[j]=-P.b[j];
+      return;
+    }
     const build=shape=>shape.t==='s'?buildSheet(shape,P.scratch??=surfaceBuffer(P.n)):buildTube(shape,P.scratch??=surfaceBuffer(P.n));
     const fill=R=>{
       if(d.pathExtensorWrap){P.tend=R.tend;if(P.m?.colors)paint(P,...P.m.colors);}
@@ -664,13 +673,6 @@ export function createAnatomySkinning({ body, seg, piv, depth, axial, pickables,
       }
       const b=P.b,o=P.o,pos=P.pos,prs=P.pairs,pi=P.pr,w=P.w;
       for(let i=0,j=0;i<P.n;i++,j+=3){const pr=prs[pi[i]],c=pr.c;xf(pr,w[i],b[j]-c.x+k*o[j],b[j+1]-c.y+k*o[j+1],b[j+2]-c.z+k*o[j+2],pos,j);}
-      if(P.m?.id==='supra'){
-        const side=P.s>0?'L':'R';
-        guideSupraspinatus(P,SQ['girdle'+side],shoulderState,seg['uarm'+side].rotation.y);
-        const arm='uarm'+side,blade='girdle'+side;
-        const weight=sm((shoulderState.elevation-135)/20)*sm((P.s*seg[arm].rotation.y-.6)/.5);
-        if(weight>0)clearOverheadCuff(P,SM[arm],inverseMatrices[arm],piv[arm],SM[blade],inverseMatrices[blade],piv[blade],weight);
-      }
       P.geo.attributes.position.needsUpdate=true;updateDeformedNormals(P.geo);
       if(P.seam)smoothMuscleSeam(P.geo,P.seam,P.seamCount);
       P.lastSkin=skinVersion;

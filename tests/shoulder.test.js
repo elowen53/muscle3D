@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { Vector3, Quaternion, Euler, Raycaster, Triangle } from 'three'
 import { buildScapula, scapulaField, SCAPULAR_LANDMARKS, glenoidPoint } from '../src/lib/scapula.js'
 import { SHOULDER, SCAPULA_REST, shoulderKinematics } from '../src/lib/shoulder-kinematics.js'
-import { armBoneField } from '../src/lib/arm-bones.js'
 import { CLAVICLE_SC, CLAVICLE_AC, ACROMION_CONTACT } from '../src/lib/clavicle.js'
 import { ribLandmarks } from '../src/lib/axial-skeleton.js'
 import { createAnatomyModel, REST_POSE, actionPose } from '../src/lib/anatomy-model.js'
@@ -60,104 +59,6 @@ test('three shallow fossae are present on the rendered costal and dorsal faces',
   assert.ok(hollow([-.112,-.034],[-.025,-.034],.55,1)>.006,'costal dish')
   assert.ok(hollow([-.085,.014],[-.085,.035],.5,-1)>.003,'above the spine')
   assert.ok(hollow([-.085,.005],[-.085,-.110],.60,-1)>.002,'below the spine')
-})
-
-test('broad cuff origin beds and tubercle insertions stay on their respective bones',()=>{
-  const cuff=model.parts.filter(p=>['supra','infra','subscap'].includes(p.m?.id))
-  assert.equal(cuff.length,6)
-  const point=new Vector3(),local=new Vector3(),basis=SCAPULA_REST.clone().invert()
-  const bladeOrigin=new Vector3(...SHOULDER.bladeOrigin)
-  const anterior=new Vector3(0,0,1).applyQuaternion(SCAPULA_REST)
-  const areas={}
-  for(const action of ACTIONS.filter(a=>a.g==='肩关节'||a.id==='ohp'))for(const t of [0,.25,.5,.75,1]){
-    pose(actionPose(action,t))
-    for(const part of cuff){
-      const side=part.s>0?'L':'R',id=part.m.id,stride=Math.ceil(part.d.nv*1.5)+1
-      const n=part.n/2,uv=part.geo.attributes.uv,blade='girdle'+side,arm='uarm'+side
-      const inverseBlade=model.seg[blade].matrixWorld.clone().invert(),inverseArm=model.seg[arm].matrixWorld.clone().invert()
-      let area=0
-      for(let j=n;j<part.n;j++){
-        const v=uv.getY(j)
-        if(v>.45 && v<.9)continue
-        point.fromArray(part.pos,3*j)
-        if(v<=.45){
-          point.applyMatrix4(inverseBlade).add(model.piv[blade]);point.x*=part.s
-          assert.ok(Math.abs(scapulaField(point.x,point.y,point.z))<.00015,`${id}: origin lifted from blade`)
-          const outside=local.copy(point).addScaledVector(anterior,id==='subscap'?.0008:-.0008)
-          assert.ok(scapulaField(outside.x,outside.y,outside.z)>0,`${id}: wrong side of blade`)
-          local.copy(point).sub(bladeOrigin).applyQuaternion(basis)
-          const spine=.008+(local.x+.116)*.09
-          if(id==='supra')assert.ok(local.y>spine+.004)
-          if(id==='infra')assert.ok(local.y<spine-.004)
-          if(j+stride<part.n&&uv.getY(j+1)<=.45){
-            const a=new Vector3().fromArray(part.pos,3*j)
-            const b=new Vector3().fromArray(part.pos,3*(j+1)).sub(a)
-            area+=new Vector3().fromArray(part.pos,3*(j+stride)).sub(a).cross(b).length()
-          }
-        }else{
-          point.applyMatrix4(inverseArm).add(model.piv[arm]);point.x*=part.s
-          assert.ok(Math.abs(armBoneField('humerus',point.x,point.y,point.z))<.00015,`${id}: tendon off tubercle`)
-          if(id==='subscap')assert.ok(point.z>.015 && point.x<.220)
-          if(id==='supra')assert.ok(point.x>.217 && point.y>1.434)
-          if(id==='infra')assert.ok(point.x>.224 && point.z<-.007)
-        }
-      }
-      assert.ok(area>.0006,`${id}: origin must cover a surface`)
-      areas[id]=area
-      const indices=part.geo.index.array
-      for(let k=0;k<indices.length;k+=3){
-        const [a,b,c]=[indices[k],indices[k+1],indices[k+2]]
-        const v=(uv.getY(a)+uv.getY(b)+uv.getY(c))/3
-        if(v<=.45||v>=.9)continue
-        point.fromArray(part.pos,3*a).add(local.fromArray(part.pos,3*b)).add(local.fromArray(part.pos,3*c)).divideScalar(3)
-        local.copy(point).applyMatrix4(inverseBlade).add(model.piv[blade])
-        // Allow one quarter of the 1.6 mm bone grid for a planar mesh face.
-        assert.ok(scapulaField(part.s*local.x,local.y,local.z)>-.0004,`${action.id}/${t}/${side}/${id}: free span enters scapula`)
-        point.applyMatrix4(inverseArm).add(model.piv[arm])
-        assert.ok(armBoneField('humerus',part.s*point.x,point.y,point.z)>-.0004,`${action.id}/${t}/${side}/${id}: free span enters humerus`)
-      }
-    }
-  }
-  assert.ok(areas.infra>2*areas.supra && areas.subscap>2*areas.supra)
-})
-
-test('the supraspinatus guide clears the bones and keeps both footprints attached',()=>{
-  const tendons=model.parts.filter(p=>p.m?.id==='supra')
-  const flexion=ACTIONS.find(a=>a.id==='sh_flex'),press=ACTIONS.find(a=>a.id==='ohp')
-  const presets=[
-    ...[7,160,162.5,165,167.5,170,172.5,175].map(angle=>[{...REST_POSE,shAbd:angle},`abduction ${angle}°`]),
-    ...[0,.5,1].map(t=>[actionPose(flexion,t),`flexion ${t}`]),
-    ...[0,.87,.889,.92,1].map(t=>[actionPose(press,t),`press ${t}`]),
-  ]
-  const point=new Vector3(),sample=new Vector3(),rest=new Vector3(),anchor=new Vector3()
-  for(const [p,label] of presets){
-    pose(p)
-    for(const part of tendons){
-      const side=part.s>0?'L':'R',blade='girdle'+side,arm='uarm'+side
-      const inverseBlade=model.seg[blade].matrixWorld.clone().invert()
-      const inverseArm=model.seg[arm].matrixWorld.clone().invert()
-      const toRest=(point,inverse,segment)=>rest.copy(point).applyMatrix4(inverse).add(model.piv[segment])
-      const uv=part.geo.attributes.uv,index=part.geo.index.array
-      for(let i=part.n/2;i<part.n;i++){
-        const v=uv.getY(i)
-        if(v>.45&&v<.9)continue
-        point.fromArray(part.pos,3*i)
-        const fixed=v<=.45?toRest(point,inverseBlade,blade):toRest(point,inverseArm,arm)
-        assert.ok(fixed.distanceTo(anchor.fromArray(part.b,3*i))<.000001,`${label}/${side}: footprint moved`)
-      }
-      for(let i=0;i<index.length;i+=3){
-        const a=index[i],b=index[i+1],c=index[i+2]
-        if([a,b,c].some(j=>uv.getY(j)<=.45||uv.getY(j)>=.9))continue
-        sample.fromArray(part.pos,3*a).multiplyScalar(.25)
-          .addScaledVector(point.fromArray(part.pos,3*b),.25)
-          .addScaledVector(point.fromArray(part.pos,3*c),.5)
-        const s=toRest(sample,inverseBlade,blade)
-        assert.ok(scapulaField(part.s*s.x,s.y,s.z)>-.00005,`${label}/${side}: tendon enters scapula`)
-        const h=toRest(sample,inverseArm,arm)
-        assert.ok(armBoneField('humerus',part.s*h.x,h.y,h.z)>-.00005,`${label}/${side}: tendon enters humerus`)
-      }
-    }
-  }
 })
 
 test('the whole motion arc is smooth and plane dependent, without a frozen setting phase or fixed 2:1 ratio',()=>{

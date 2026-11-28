@@ -5,6 +5,7 @@ import { ACTIONS } from '../src/data/anatomy.js'
 import { actionPose, createAnatomyModel, POSE_KEYS } from '../src/lib/anatomy-model.js'
 import { PELVIS, femurField } from '../src/lib/pelvis.js'
 import { tibiaField, fibulaField, patellaField } from '../src/lib/knee.js'
+import { cuffIds } from '../src/lib/cuff-muscles.js'
 import { armBoneField } from '../src/lib/arm-bones.js'
 
 /*
@@ -29,7 +30,7 @@ const model = createAnatomyModel()
 // What the default view draws: superficial muscles (deep ones are hidden) and the torso underlayer.
 const visibleParts = model.parts.filter((part) => !part.d.bone && !(part.m && part.m.deep))
 const centre = new Vector3()
-const cuffFootprints = new Set(['supra','infra','subscap','pec_clav','pec_stern','delt_ant','delt_mid','delt_post'])
+const cuffFootprints = new Set([...cuffIds,'pec_clav','pec_stern','delt_ant','delt_mid','delt_post'])
 
 function setPose(pose, side) {
   model.applyPose(pose, side)
